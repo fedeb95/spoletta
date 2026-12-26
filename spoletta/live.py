@@ -88,6 +88,12 @@ class RecorderWindow(QtWidgets.QWidget):
         self.tail = None
         self.proc = None
         self.last_file = None
+        self.monitor = None          # input levels before recording
+        self.monitor_key = None
+        self.monitor_factory = record.InputMonitor
+        self.monitor_failed = 0.0
+        self.meter_rows = []
+        self.shown_db = []
 
         form = QtWidgets.QFormLayout()
         self.device = QtWidgets.QComboBox()
@@ -151,6 +157,15 @@ class RecorderWindow(QtWidgets.QWidget):
 
         self.level = QtWidgets.QProgressBar(minimum=-60, maximum=0)
         self.level.setFormat("peak %v dBFS")
+        self.meters = QtWidgets.QGroupBox("Input levels (live, before recording)")
+        self.meters.setToolTip(
+            "Every input of the sound card, before recording: the radio's input should "
+            "show its noise (around -30 to -15 dBFS) and never reach 0 dBFS. Set the "
+            "radio's volume and the sound card's gain here.")
+        self.meter_grid = QtWidgets.QGridLayout(self.meters)
+        self.meter_info = QtWidgets.QLabel()
+        self.meter_info.setWordWrap(True)
+        self.meter_info.setStyleSheet("color: gray")
         self.state = QtWidgets.QLabel()
         self.state.setWordWrap(True)
         self.state.setTextInteractionFlags(QtCore.Qt.TextInteractionFlag.TextSelectableByMouse)
@@ -167,6 +182,7 @@ class RecorderWindow(QtWidgets.QWidget):
         lay.addLayout(form)
         lay.addLayout(buttons)
         lay.addWidget(self.state)
+        lay.addWidget(self.meters)
         lay.addWidget(self.level)
         lay.addWidget(self.losses)
         lay.addWidget(self.canvas, 1)
@@ -179,6 +195,10 @@ class RecorderWindow(QtWidgets.QWidget):
         self.resize(760, 640)
 
         self.fill_devices()
+        self.input.currentIndexChanged.connect(self.mark_selected_input)
+        self.rate.currentTextChanged.connect(lambda _: self.restart_monitor())
+        self.meter_timer = QtCore.QTimer(self, interval=100, timeout=self.meter_tick)
+        self.meter_timer.start()
         self.timer = QtCore.QTimer(self, interval=250, timeout=self.poll)
         self.timer.start()
         self.poll()
@@ -202,12 +222,15 @@ class RecorderWindow(QtWidgets.QWidget):
 
     def fill_rates(self):
         d = self.device.currentData()
+        self.rate.blockSignals(True)        # one monitor restart, at the end
         self.rate.clear()
         if not d:
+            self.rate.blockSignals(False)
             return
         rates = [d[1]] + [r for r in (44100, 48000) if r != d[1]]
         for r in rates:
             self.rate.addItem(str(r))
+        self.rate.blockSignals(False)
         self.input.clear()
         n = d[2]
         if n == 1:
@@ -222,6 +245,98 @@ class RecorderWindow(QtWidgets.QWidget):
         for i in range(self.input.count()):
             if ",".join(map(str, self.input.itemData(i))) == saved:
                 self.input.setCurrentIndex(i)
+        self.build_meters()
+
+    # -- input levels before recording --
+    def build_meters(self):
+        while self.meter_grid.count():
+            w = self.meter_grid.takeAt(0).widget()
+            if w is not None:
+                w.setParent(None)
+        self.meter_rows = []
+        d = self.device.currentData()
+        n = min(d[2], 8) if d else 0
+        for k in range(n):
+            name = {0: "1 (left)", 1: "2 (right)"}.get(k, str(k + 1)) if n > 1 else "1"
+            label = QtWidgets.QLabel(f"Input {name}")
+            bar = QtWidgets.QProgressBar(minimum=-60, maximum=0, textVisible=False)
+            text = QtWidgets.QLabel("–")
+            text.setMinimumWidth(230)
+            self.meter_grid.addWidget(label, k, 0)
+            self.meter_grid.addWidget(bar, k, 1)
+            self.meter_grid.addWidget(text, k, 2)
+            self.meter_rows.append((label, bar, text))
+        self.meter_grid.addWidget(self.meter_info, n, 0, 1, 3)
+        self.shown_db = [-60.0] * n
+        self.mark_selected_input()
+        self.restart_monitor()
+
+    def mark_selected_input(self):
+        first, nch = self.input.currentData() or (0, 1)
+        for k, (label, _, _) in enumerate(self.meter_rows):
+            sel = first <= k < first + nch
+            label.setStyleSheet("font-weight: bold" if sel else "color: gray")
+            label.setToolTip("this input will be recorded" if sel else "")
+
+    def monitor_wanted(self):
+        return self.isVisible() and self.proc is None and not record.is_running() \
+            and self.device.currentData() is not None
+
+    def restart_monitor(self):
+        """(Re)open the level monitor for the chosen card and rate, or close
+        it while recording or when the window is hidden."""
+        d = self.device.currentData()
+        try:
+            rate = int(self.rate.currentText())
+        except ValueError:
+            rate = None
+        key = (d[0], rate, min(d[2], 8)) if d and rate else None
+        if not self.monitor_wanted() or key is None:
+            self.stop_monitor()
+            return
+        if self.monitor is not None and key == self.monitor_key:
+            return
+        self.stop_monitor()
+        try:
+            m = self.monitor_factory(key[0], key[1], key[2])
+            m.open()
+        except Exception as e:
+            self.meter_info.setText(f"Levels not available: {e}")
+            self.monitor_key = key          # retried every few seconds, not every tick
+            self.monitor_failed = time.time()
+            return
+        self.monitor, self.monitor_key = m, key
+        self.meter_info.setText("Only measuring: nothing is recorded until Start.")
+
+    def stop_monitor(self):
+        m, self.monitor, self.monitor_key = self.monitor, None, None
+        if m is not None:
+            m.close()
+
+    def meter_tick(self):
+        if self.monitor is None:
+            return
+        got = self.monitor.take()
+        if got is None:
+            return
+        peaks, rmss = got
+        for k, (_, bar, text) in enumerate(self.meter_rows[:len(peaks)]):
+            p, r = peaks[k], rmss[k]
+            # fall slowly, rise at once: easier to read
+            self.shown_db[k] = max(p, self.shown_db[k] - 3.0)
+            bar.setValue(int(max(-60, min(0, self.shown_db[k]))))
+            if p >= -0.5:
+                text.setText(f"<b style='color:#c00'>CLIPPING</b> (rms {r:.0f} dBFS): "
+                             "lower the volume or the gain")
+                bar.setStyleSheet("QProgressBar::chunk { background: #c00; }")
+            elif p < -60:
+                text.setText("<span style='color:gray'>silent: nothing plugged in?</span>")
+                bar.setStyleSheet("")
+            else:
+                warn = " (high)" if p > -3 else (" (low)" if r < -45 else "")
+                text.setText(f"rms {r:.0f} dBFS, peak {p:.0f} dBFS{warn}")
+                bar.setStyleSheet("QProgressBar::chunk { background: #c90; }" if warn
+                                  else "")
 
     def choose_folder(self):
         p = QtWidgets.QFileDialog.getExistingDirectory(self, "Folder for the recordings",
@@ -251,6 +366,7 @@ class RecorderWindow(QtWidgets.QWidget):
                 QtWidgets.QMessageBox.warning(self, "Spoletta", str(e))
                 return
         first, nch = self.input.currentData() or (0, 1)
+        self.stop_monitor()                 # the recorder needs the sound card
         args = ["-o", folder, "--device", d[0], "--rate", str(rate),
                 "--input", str(first + 1), "--channels", str(nch)]
         for flag, w in (("--satellite", self.satellite), ("--frequency", self.frequency)):
@@ -296,6 +412,15 @@ class RecorderWindow(QtWidgets.QWidget):
                     and not fresh)          # launched, not reporting yet
         for w in self.inputs:
             w.setEnabled(not running and not starting)
+        busy = running or starting or self.proc is not None
+        self.meters.setVisible(not busy)
+        self.level.setVisible(busy)
+        if busy:
+            self.stop_monitor()
+        elif self.monitor is None and (self.monitor_key is None
+                                       or time.time() - self.monitor_failed > 3):
+            self.monitor_key = None
+            self.restart_monitor()
         self.start_btn.setEnabled(not running and not starting and
                                   self.device.currentData() is not None)
         self.stop_btn.setEnabled(running and not os.path.exists(record.stop_path()))
@@ -380,8 +505,16 @@ class RecorderWindow(QtWidgets.QWidget):
 
     def closeEvent(self, ev):
         self.timer.stop()
+        self.meter_timer.stop()
+        self.stop_monitor()
         super().closeEvent(ev)
+
+    def hideEvent(self, ev):
+        self.stop_monitor()
+        super().hideEvent(ev)
 
     def showEvent(self, ev):
         self.timer.start()
+        self.meter_timer.start()
         super().showEvent(ev)
+        QtCore.QTimer.singleShot(0, self.restart_monitor)

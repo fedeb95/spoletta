@@ -357,6 +357,26 @@ Later (decided to wait):
   bounded slices; the final decoding stays the normal one on the recorded
   file, so the result is the same as opening it.
 
+### Next: station log (decided on 2026-12-19, not started)
+
+The user's choice for the next feature. The measures of every pass (good
+lines and SNR of each line, with its elevation, azimuth, range, time and
+the station profile) gathered into a log on the computer, and shown
+together: a cumulative sky plot of reception quality, SNR against elevation
+over many passes. It shows obstructions on the horizon, the antenna's
+pattern, the times and directions with most interference. Open questions
+for when it starts: where the log lives (next to the recordings or in the
+user's data folder), how a pass gets into it (on decoding, or on saving),
+and comparing station profiles (e.g. two antennas).
+
+Other candidates noted on 2026-12-19, from the UMKA-1 passes of 15 and 19
+December: mark interference (audio collapsing to near silence: FM capture
+by another station on the frequency) on the timeline, in the report and
+live while recording; pass prediction with a Doppler tuning table (also the
+base for the automatic start); placing a weak header-less image with an
+image of the same series from an earlier pass (tried once: not reliable
+with 22 good lines).
+
 ### Kept for later: interactive geometry
 
 Decided on 2026-12-18: not implemented while the automatic placement works

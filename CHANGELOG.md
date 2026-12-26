@@ -6,6 +6,10 @@
   few good lines to compare with the other images (from 10 good lines) they
   become an image of their own, with the vertical position estimated and
   said so in the report.
+- Recording window: **live input levels before recording**, for every input
+  of the sound card (rms and peak in dBFS, clipping, silent inputs), so the
+  right input, the volume and the gain can be set before Start. It only
+  measures, and lets go of the sound card when the recording starts.
 - Recording: choose the sound card input (`--input`, *Input* in the window;
   on a stereo input 1 is left, 2 is right). An input that records silence
   (nothing plugged in) is reported in the window, the status and the notes.

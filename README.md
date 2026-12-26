@@ -104,6 +104,10 @@ Not losing audio comes first:
 - The window shows the level (and clipped samples: lower the volume), the
   losses, the free space, whether the computer clock is synchronised, and a
   scrolling spectrogram of the last minute.
+- Before you press Start, the window shows the live level of every input of
+  the sound card: the radio's noise should sit around -30 to -15 dBFS and
+  never reach 0 dBFS (clipping). Set the radio's volume and the sound card's
+  gain there.
 - Choose the input the radio is plugged into (*Input* in the window,
   `--input` on the command line; on a stereo input 1 is left, 2 is right).
   An input that records silence is reported after a few seconds: the radio

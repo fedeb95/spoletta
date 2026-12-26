@@ -328,6 +328,54 @@ class SoundCard:
         th.join(3)
 
 
+class InputMonitor:
+    """Levels of the sound card inputs, before recording: so that the right
+    input, the volume and the gain can be checked. It only measures (nothing
+    is written) and must be closed before the recorder opens the card."""
+
+    def __init__(self, device, fs, channels):
+        self.device, self.fs, self.channels = device, fs, channels
+        self.stream = None
+        self.peak = np.zeros(channels, np.int32)
+        self.sq = np.zeros(channels, np.float64)
+        self.n = 0
+
+    def _cb(self, indata, frames, t, status):
+        a = np.abs(indata.astype(np.int32))
+        np.maximum(self.peak, a.max(axis=0), out=self.peak)
+        self.sq += np.square(indata, dtype=np.float64).sum(axis=0)
+        self.n += frames
+
+    def open(self):
+        import sounddevice as sd
+        self.stream = sd.InputStream(device=self.device, samplerate=self.fs,
+                                     channels=self.channels, dtype="int16",
+                                     latency="high", callback=self._cb)
+        self.stream.start()
+
+    def take(self):
+        """(peak dBFS, rms dBFS) per input since the last call, or None when
+        no audio came."""
+        if not self.n:
+            return None
+        peak, sq, n = self.peak.copy(), self.sq.copy(), self.n
+        self.peak[:] = 0
+        self.sq[:] = 0
+        self.n = 0
+        return (to_dbfs(peak), to_dbfs(np.sqrt(sq / n)))
+
+    def close(self):
+        s, self.stream = self.stream, None
+        if s is not None:
+            th = threading.Thread(target=lambda: _quiet(s.abort, s.close), daemon=True)
+            th.start()
+            th.join(3)
+
+
+def to_dbfs(v):
+    return [float(20 * np.log10(max(x, 0.5) / 32768)) for x in np.atleast_1d(v)]
+
+
 def _quiet(*calls):
     for c in calls:
         try:

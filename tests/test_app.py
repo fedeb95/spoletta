@@ -246,3 +246,54 @@ def test_recorder_window(tmp_path, monkeypatch):
             settings.setValue(k, v)
         if record.is_running():
             record.request_stop()
+
+
+def test_input_levels_before_recording(monkeypatch):
+    """With the window open, every input's level is shown before recording;
+    the monitor lets go of the sound card when the recording starts."""
+    from spoletta import live, record
+    monkeypatch.setattr(record, "input_devices", lambda: [(3, "Fake card", 2, 48000)])
+    opened = []
+
+    class FakeMonitor:
+        def __init__(self, device, fs, channels):
+            self.args, self.closed = (device, fs, channels), False
+            opened.append(self)
+
+        def open(self):
+            pass
+
+        def take(self):            # the radio on input 2 (right), input 1 empty
+            return [-90.0, -0.1], [-90.0, -20.0]
+
+        def close(self):
+            self.closed = True
+    qapp = app.QtWidgets.QApplication.instance() or app.QtWidgets.QApplication([])
+    settings = app.QtCore.QSettings("Spoletta", "Spoletta")
+    saved = {k: settings.value(k) for k in settings.allKeys() if k.startswith("rec_")}
+    try:
+        w = live.RecorderWindow(None)
+        w.monitor_factory = FakeMonitor
+        w.show()
+        for _ in range(20):
+            qapp.processEvents()
+        assert opened and opened[-1].args == ("Fake card", 48000, 2)
+        w.meter_tick()
+        (l1, b1, t1), (l2, b2, t2) = w.meter_rows
+        assert "silent" in t1.text() and "CLIPPING" in t2.text()
+        assert b2.value() == 0 and b1.value() == -60
+        w.input.setCurrentIndex(1)                      # "2 (right)"
+        assert "bold" in l2.styleSheet() and "gray" in l1.styleSheet()
+        w.rate.setCurrentIndex(1)                       # another rate: reopened
+        assert opened[-2].closed and opened[-1].args[1] != 48000
+        monkeypatch.setattr(record, "spawn", lambda args: None)
+        w.folder.setText(app.QtCore.QDir.tempPath())
+        w.start()
+        assert w.monitor is None and opened[-1].closed  # the card is free for the recorder
+        w.close()
+    finally:                    # start() kept its choices: put the user's back
+        for k in list(settings.allKeys()):
+            if k.startswith("rec_"):
+                settings.remove(k)
+        for k, v in saved.items():
+            settings.setValue(k, v)
