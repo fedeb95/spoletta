@@ -229,10 +229,42 @@ def test_recorder_window(tmp_path, monkeypatch):
         w2.poll()
         assert w2.stop_btn.isEnabled() and not w2.start_btn.isEnabled()
         w2.close()
-        w.stop()
+        # the keyboard never stops it: not on the window, not on the question
+        from PySide6 import QtTest
+        Qt, W = app.QtCore.Qt, app.QtWidgets
+        w.show()
+        w.activateWindow()
+        for _ in range(20):
+            qapp.processEvents()
+            w.poll()
+            assert W.QApplication.focusWidget() is not w.stop_btn
+            QtTest.QTest.keyClick(W.QApplication.focusWidget() or w, Qt.Key.Key_Tab)
+            QtTest.QTest.keyClick(W.QApplication.focusWidget() or w, Qt.Key.Key_Space)
+        asked = []
+
+        def answer(act):
+            def go():
+                box = W.QApplication.activeModalWidget()
+                asked.append(box.text())
+                act(box)
+            app.QtCore.QTimer.singleShot(200, go)
+            QtTest.QTest.mouseClick(w.stop_btn, Qt.MouseButton.LeftButton)
+        for key in (Qt.Key.Key_Space, Qt.Key.Key_Return, Qt.Key.Key_Escape):
+            answer(lambda box: QtTest.QTest.keyClick(box.focusWidget() or box, key))
+        answer(lambda box: box.close())
+        assert len(asked) == 4
+        assert not os.path.exists(record.stop_path())
+        before = record.read_status()["seconds"]
+        assert wait(lambda: record.read_status()["seconds"] > before + 0.5)
+        assert record.is_running() and w.stop_btn.isEnabled()
+        # with the mouse, and saying yes
+        answer(lambda box: QtTest.QTest.mouseClick(
+            next(b for b in box.buttons() if b.text() == "Stop the recording"),
+            Qt.MouseButton.LeftButton))
+        assert len(asked) == 5
         assert wait(lambda: not record.is_running() and w.open_btn.isEnabled())
         st = record.read_status()
-        assert st["reason"] == "stopped" and st["losses"] == 1
+        assert st["reason"] == "stopped from the recording window" and st["losses"] == 1
         path = st["files"][0]
         assert os.path.basename(path).startswith("TEST-SAT_") and path.endswith("Z.wav")
         w.open_recording()

@@ -689,13 +689,16 @@ class MainWindow(QtWidgets.QMainWindow):
                 "Recording → Record from the sound card again to see it or stop it).", parent=self)
             keep = box.addButton("Keep recording", QtWidgets.QMessageBox.ButtonRole.AcceptRole)
             stop = box.addButton("Stop the recording", QtWidgets.QMessageBox.ButtonRole.DestructiveRole)
-            box.addButton(QtWidgets.QMessageBox.StandardButton.Cancel)
+            stop.setFocusPolicy(QtCore.Qt.FocusPolicy.NoFocus)     # only with the mouse
+            stop.setAutoDefault(False)
+            box.setEscapeButton(box.addButton(QtWidgets.QMessageBox.StandardButton.Cancel))
+            box.setDefaultButton(keep)
             box.exec()
             if box.clickedButton() not in (keep, stop):
                 ev.ignore()
                 return
             if box.clickedButton() is stop:
-                record.request_stop()
+                record.request_stop("stopped when Spoletta was closed")
         if getattr(self, "rec_win", None) is not None:
             self.rec_win.close()
         self.settings.setValue("geometry", self.saveGeometry())

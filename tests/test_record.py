@@ -189,7 +189,10 @@ def test_stop_from_another_process(tmp_path, spawn_fake):
     assert out.returncode == 0, out.stderr
     assert p.wait(15) == 0
     st = record.read_status()
-    assert st["finished"] and st["reason"] == "stopped" and not record.is_running()
+    assert st["finished"] and st["reason"] == "stopped with spoletta record --stop"
+    assert not record.is_running()
+    assert "Ended: stopped with spoletta record --stop." in notes.load_notes(
+        st["files"][0])["recording"]
     assert sf.info(st["files"][0]).frames / 48000 == pytest.approx(st["seconds"], abs=0.1)
     assert not os.path.exists(record.stop_path())
 

@@ -12,6 +12,11 @@
   measures, and lets go of the sound card when the recording starts.
 - Recording window: a station profile added, or deleted, while Spoletta is
   open is in the list at once; it used to need a restart.
+- Recording window: **a key press can no longer stop the recording**. After
+  Start the keyboard focus moved to *Stop* by itself, so one press of the
+  space bar ended the recording. *Stop* now never takes the focus and asks
+  first; Enter, space and Esc keep recording. The status, the log and the
+  notes say who stopped a recording.
 - Recording: choose the sound card input (`--input`, *Input* in the window;
   on a stereo input 1 is left, 2 is right). An input that records silence
   (nothing plugged in) is reported in the window, the status and the notes.

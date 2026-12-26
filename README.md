@@ -86,6 +86,9 @@ Not losing audio comes first:
   it: closing Spoletta, or Spoletta crashing, does not stop the recording;
   opening the recording window again shows it going on (or stop it with
   `spoletta record --stop`).
+- *Stop* asks first, and only a mouse click can confirm it: a key pressed by
+  mistake keeps recording. The notes say how the recording ended (from the
+  window, `--stop`, Ctrl+C, a signal...).
 - The audio goes to the disk at once, through a buffer allocated once: the
   memory used is the same after ten minutes or ten hours. The file is
   readable at any moment: its header is updated and the file synced to disk

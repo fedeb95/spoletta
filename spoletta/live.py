@@ -141,6 +141,9 @@ class RecorderWindow(QtWidgets.QWidget):
         self.start_btn = QtWidgets.QPushButton("● Start recording")
         self.start_btn.clicked.connect(self.start)
         self.stop_btn = QtWidgets.QPushButton("■ Stop")
+        # Never by keyboard: Start and the fields are disabled while recording,
+        # and Qt would move the focus here, where a space stops the recording.
+        self.stop_btn.setFocusPolicy(QtCore.Qt.FocusPolicy.NoFocus)
         self.stop_btn.clicked.connect(self.stop)
         self.open_btn = QtWidgets.QPushButton("Open the recording")
         self.open_btn.clicked.connect(self.open_recording)
@@ -404,8 +407,26 @@ class RecorderWindow(QtWidgets.QWidget):
         self.start_btn.setEnabled(False)
         self.state.setText("Starting the recorder...")
 
+    def confirm_stop(self):
+        """Ask before stopping (the recording goes on meanwhile). Enter, space,
+        Esc and closing the question all keep recording."""
+        box = QtWidgets.QMessageBox(
+            QtWidgets.QMessageBox.Icon.Question, "Spoletta",
+            "Stop the recording? It is still going on.", parent=self)
+        keep = box.addButton("Keep recording", QtWidgets.QMessageBox.ButtonRole.RejectRole)
+        stop = box.addButton("Stop the recording",
+                             QtWidgets.QMessageBox.ButtonRole.DestructiveRole)
+        stop.setFocusPolicy(QtCore.Qt.FocusPolicy.NoFocus)
+        stop.setAutoDefault(False)
+        box.setDefaultButton(keep)
+        box.setEscapeButton(keep)
+        box.exec()
+        return box.clickedButton() is stop
+
     def stop(self):
-        record.request_stop()
+        if not self.confirm_stop() or not record.is_running():
+            return
+        record.request_stop("stopped from the recording window")
         self.stop_btn.setEnabled(False)
         self.state.setText("Stopping: the last audio is being written...")
 

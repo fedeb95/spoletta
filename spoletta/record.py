@@ -99,10 +99,24 @@ def is_running(st=None):
     return bool(st) and not st.get("finished") and time.time() - st.get("heartbeat", 0) < 5
 
 
-def request_stop():
+def request_stop(reason="stopped"):
+    """Ask the recorder to stop; the reason ("stopped from ...") goes into its
+    status, its log and the notes of the recording."""
     os.makedirs(state_dir(), exist_ok=True)
-    with open(stop_path(), "w") as fh:
-        fh.write(str(os.getpid()))
+    tmp = stop_path() + f".{os.getpid()}.tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        fh.write(reason)
+    os.replace(tmp, stop_path())            # never seen half written
+
+
+def stop_reason():
+    """Who asked for the stop, from the stop file."""
+    try:
+        with open(stop_path(), encoding="utf-8") as fh:
+            text = fh.read(200).strip()
+    except (OSError, ValueError):
+        text = ""
+    return text if text.startswith("stopped") else "stopped"
 
 
 def safe_name(text):
@@ -862,7 +876,9 @@ def record(folder, prefix="spoletta", device=None, fs=None, channels=1, duration
             rec._stall = stall
 
     def on_signal(sig, frame):
-        rec.reason = "stopped"
+        if not rec.stop_flag.is_set():
+            rec.reason = ("stopped with Ctrl+C" if sig == signal.SIGINT
+                          else f"stopped by a signal ({signal.Signals(sig).name})")
         rec.stop_flag.set()
     old = {}
     for s in (signal.SIGINT, signal.SIGTERM):
@@ -887,8 +903,8 @@ def record(folder, prefix="spoletta", device=None, fs=None, channels=1, duration
     shown = None
     try:
         while th.is_alive():
-            if os.path.exists(stop_path()):
-                rec.reason = "stopped"
+            if not rec.stop_flag.is_set() and os.path.exists(stop_path()):
+                rec.reason = stop_reason()
                 rec.stop_flag.set()
             if stall and time.monotonic() - t0 >= stall[0][0]:
                 rec.hold_writer = time.monotonic() + stall.pop(0)[1]
@@ -965,7 +981,7 @@ def command(a):
         if a.stop:
             if not running:
                 sys.exit("no recorder is running")
-            request_stop()
+            request_stop("stopped with spoletta record --stop")
             for _ in range(100):
                 time.sleep(0.1)
                 if not is_running():
