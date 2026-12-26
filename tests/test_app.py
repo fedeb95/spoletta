@@ -297,3 +297,33 @@ def test_input_levels_before_recording(monkeypatch):
                 settings.remove(k)
         for k, v in saved.items():
             settings.setValue(k, v)
+
+
+def test_recorder_window_sees_new_station_profiles(tmp_path, monkeypatch):
+    """The window is created once and kept: profiles added, or deleted, after
+    that are in its list without restarting Spoletta."""
+    from spoletta import live, notes, record
+    monkeypatch.setenv("SPOLETTA_STATIONS", str(tmp_path / "stations.json"))
+    monkeypatch.setattr(record, "input_devices", lambda: [])
+    qapp = app.QtWidgets.QApplication.instance() or app.QtWidgets.QApplication([])
+    notes.save_stations({"Home": {"locator": "JN61"}})
+    w = live.RecorderWindow(None)
+
+    def names():
+        return [w.station.itemText(i) for i in range(w.station.count())]
+    try:
+        assert names() == ["(none)", "Home"]
+        w.show()
+        w.station.setCurrentIndex(1)
+        # added while the window is open: there when the user goes back to it
+        notes.save_stations({"Home": {"locator": "JN61"}, "Field": {"locator": "JN62"}})
+        qapp.sendEvent(w, app.QtCore.QEvent(app.QtCore.QEvent.Type.WindowActivate))
+        assert names() == ["(none)", "Field", "Home"]
+        assert w.station.currentData() == "Home"        # the choice is kept
+        # changed while the window is closed: there when it is opened again
+        w.close()
+        notes.save_stations({"Field": {"locator": "JN62"}})
+        w.show()
+        assert names() == ["(none)", "Field"] and w.station.currentData() == ""
+    finally:
+        w.close()

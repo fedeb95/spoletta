@@ -122,13 +122,7 @@ class RecorderWindow(QtWidgets.QWidget):
         form.addRow("Frequency (MHz)", self.frequency)
         self.station = QtWidgets.QComboBox()
         self.station.addItem("(none)", "")
-        try:
-            for name in sorted(notes_mod.load_stations()):
-                self.station.addItem(name, name)
-        except RuntimeError:
-            pass
-        i = self.station.findData(self.settings.value("rec_station", "", str))
-        self.station.setCurrentIndex(max(i, 0))
+        self.fill_stations(self.settings.value("rec_station", "", str))
         form.addRow("Station profile", self.station)
         folder_row = QtWidgets.QHBoxLayout()
         self.folder = QtWidgets.QLineEdit(self.settings.value(
@@ -204,6 +198,24 @@ class RecorderWindow(QtWidgets.QWidget):
         self.poll()
 
     # -- set-up --
+    def fill_stations(self, select=None):
+        """Read the station profiles again, keeping the choice (or selecting
+        one): the window stays alive while profiles are added elsewhere."""
+        try:
+            names = sorted(notes_mod.load_stations())
+        except RuntimeError:
+            return                          # keep what is shown
+        shown = [self.station.itemData(i) for i in range(1, self.station.count())]
+        if select is None:
+            if names == shown:
+                return
+            select = self.station.currentData()
+        self.station.clear()
+        self.station.addItem("(none)", "")
+        for name in names:
+            self.station.addItem(name, name)
+        self.station.setCurrentIndex(max(self.station.findData(select), 0))
+
     def fill_devices(self):
         self.device.clear()
         try:
@@ -503,6 +515,11 @@ class RecorderWindow(QtWidgets.QWidget):
         self.im.set_clim(hi - 50, hi)
         self.canvas.draw_idle()
 
+    def event(self, ev):
+        if ev.type() == QtCore.QEvent.Type.WindowActivate:   # back from another window
+            self.fill_stations()
+        return super().event(ev)
+
     def closeEvent(self, ev):
         self.timer.stop()
         self.meter_timer.stop()
@@ -514,6 +531,7 @@ class RecorderWindow(QtWidgets.QWidget):
         super().hideEvent(ev)
 
     def showEvent(self, ev):
+        self.fill_stations()
         self.timer.start()
         self.meter_timer.start()
         super().showEvent(ev)

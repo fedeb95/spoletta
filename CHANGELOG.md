@@ -10,6 +10,8 @@
   of the sound card (rms and peak in dBFS, clipping, silent inputs), so the
   right input, the volume and the gain can be set before Start. It only
   measures, and lets go of the sound card when the recording starts.
+- Recording window: a station profile added, or deleted, while Spoletta is
+  open is in the list at once; it used to need a restart.
 - Recording: choose the sound card input (`--input`, *Input* in the window;
   on a stereo input 1 is left, 2 is right). An input that records silence
   (nothing plugged in) is reported in the window, the status and the notes.
