@@ -178,6 +178,29 @@ def test_notes_and_pass_geometry(recording, tmp_path, monkeypatch):
     assert "41.9" not in info["Description"]           # locator only
     with pytest.raises(FileExistsError):
         app.save_geometry(res, plot)
+    # from the menu an existing file is replaced, once the user confirmed it
+    old = tmp_path / "old.png"
+    old.write_bytes(b"old")
+    answers, asked = [app.QtWidgets.QMessageBox.StandardButton.No], []
+    monkeypatch.setattr(app.QtWidgets.QMessageBox, "question",
+                        lambda *a, **k: asked.append(a[2]) or answers.pop(0))
+    chosen = [str(tmp_path / "old")]        # no extension: the dialog could not ask
+    monkeypatch.setattr(app.QtWidgets.QFileDialog, "getSaveFileName",
+                        lambda *a, **k: (chosen[0], ""))
+    win.save_geometry_dialog()
+    assert len(asked) == 1 and old.read_bytes() == b"old"
+    chosen[0] = str(old)                    # confirmed in the dialog itself
+    win.save_geometry_dialog()
+    assert len(asked) == 1 and Image.open(old).format == "PNG"
+    # a failed save leaves the old file as it was, and nothing half written
+    before = old.read_bytes()
+
+    def fail(*a, **k):
+        raise OSError("disk full")
+    monkeypatch.setattr(win.fig_geo, "savefig", fail)
+    with pytest.raises(OSError):
+        app.save_geometry(res, str(old), geo=win.geo, replace=True)
+    assert old.read_bytes() == before and not (tmp_path / "old.png.tmp").exists()
     win.close()
     qapp.processEvents()
     os.remove(notes_mod.notes_path(recording))

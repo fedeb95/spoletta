@@ -210,7 +210,7 @@ north-west.
 pass geometry plots (`pass_geometry.png`, when the geometry is known) and the
 report into a new folder inside the folder you choose. *File → Save the pass
 geometry plots* saves them as shown, with the selected line, as PNG, SVG or
-PDF. Cleanups are chosen in
+PDF; an existing file is replaced only if you confirm it. Cleanups are chosen in
 the *Decoding* menu and apply when the recording is decoded (again).
 
 ## Command line

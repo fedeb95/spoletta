@@ -30,6 +30,8 @@
   space bar ended the recording. *Stop* now never takes the focus and asks
   first; Enter, space and Esc keep recording. The status, the log and the
   notes say who stopped a recording.
+- *Save the pass geometry plots*: choosing to replace an existing file now
+  replaces it; it was refused even after the confirmation.
 - On Windows the window could miss the recorder's status for an instant, as
   if nothing were being recorded (and ignore *Stop*); it now tries again.
 - Recording: choose the sound card input (`--input`, *Input* in the window;

@@ -657,14 +657,15 @@ def pick_geometry(geo, res, ev, radius=12):
 GEOMETRY_FILE = "pass_geometry.png"
 
 
-def save_geometry(res, path, exact_location=False, geo=None, dpi=150):
+def save_geometry(res, path, exact_location=False, geo=None, dpi=150, replace=False):
     """Write the pass geometry plots to path (PNG, SVG or PDF, from the
-    extension); path must not exist. geo: plots already drawn by
-    draw_geometry (as shown, with the selected line); otherwise they are drawn
-    afresh without it. Returns path, or None without geometry."""
+    extension); path must not exist, unless replace (the user said so). geo:
+    plots already drawn by draw_geometry (as shown, with the selected line);
+    otherwise they are drawn afresh without it. Returns path, or None without
+    geometry."""
     if not res.has_geometry:
         return None
-    if os.path.exists(path):
+    if os.path.exists(path) and not replace:
         raise FileExistsError(f"{path} already exists: choose another name")
     if geo is None:
         from matplotlib.figure import Figure
@@ -679,8 +680,13 @@ def save_geometry(res, path, exact_location=False, geo=None, dpi=150):
         meta = {".png": {"Software": f"spoletta {__version__}", "Description": desc},
                 ".svg": {"Creator": f"spoletta {__version__}", "Description": desc},
                 ".pdf": {"Creator": f"spoletta {__version__}", "Subject": desc}}[ext]
+    tmp = path + ".tmp"     # a failed save leaves the file to replace as it was
     try:
-        fig.savefig(path, dpi=dpi, metadata=meta, bbox_inches="tight", pad_inches=0.2)
+        fig.savefig(tmp, format=ext[1:], dpi=dpi, metadata=meta, bbox_inches="tight",
+                    pad_inches=0.2)
+        os.replace(tmp, path)
     finally:
         sky.set_title(title, fontsize=9)
+        if os.path.exists(tmp):
+            os.remove(tmp)
     return path

@@ -661,10 +661,17 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         if not os.path.splitext(path)[1]:
             path += ".png"
+            # the dialog asked about the name without the extension
+            if os.path.exists(path) and QtWidgets.QMessageBox.question(
+                    self, "Spoletta", f"{path} already exists. Replace it?"
+                    ) != QtWidgets.QMessageBox.StandardButton.Yes:
+                return
         if self.pages.currentIndex() != 2:
             self.show_page(2)
         try:
-            save_geometry(self.result, path, self.act_exact.isChecked(), geo=self.geo)
+            # an existing file: the user has just confirmed to replace it
+            save_geometry(self.result, path, self.act_exact.isChecked(), geo=self.geo,
+                          replace=True)
         except (OSError, ValueError) as e:
             QtWidgets.QMessageBox.warning(self, "Spoletta", f"Could not save: {e}")
             return

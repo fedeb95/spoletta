@@ -34,7 +34,8 @@ These hold for every version and every feature.
 4. **Only images actually received.** Different images are never merged into
    a collage. Receptions are combined only when they are measurably the same
    image.
-5. **Inputs are never modified; outputs never overwrite anything.**
+5. **Inputs are never modified; outputs never overwrite anything**, unless
+   the user confirms it in the save dialog.
 6. **Every exported image comes with its report**: the parameters used and
    the quality measures, so a result can be understood and reproduced.
 7. **Same program on Windows, macOS and Linux.**
