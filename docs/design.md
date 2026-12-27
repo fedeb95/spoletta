@@ -64,6 +64,7 @@ spoletta/
   __init__.py      version
   core.py          audio, demodulation, sync, header, lines, placement,
                    grouping, images, metrics, cleanups, saving
+  muted.py         optional check of the position with the muted sync pulses
   entry.py         the `spoletta` command (record starts without the decoder)
   cli.py           command line (decode, combine, analyze, bench, gui, notes,
                    station, record)

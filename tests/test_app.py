@@ -359,3 +359,30 @@ def test_recorder_window_sees_new_station_profiles(tmp_path, monkeypatch):
         assert names() == ["(none)", "Field"] and w.station.currentData() == ""
     finally:
         w.close()
+
+
+def test_muted_lines_menu(monkeypatch):
+    """The position check: off at first, remembered, a wrong rhythm refused."""
+    QtWidgets = app.QtWidgets
+    qt = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    assert qt is not None
+    win = app.MainWindow()
+    assert win.muted() is None and win.act_muted["off"].isChecked()
+    win.act_muted["auto"].trigger()
+    assert win.muted() == (None, None)
+    answers = iter([("12:5", True), ("12:99", True), ("", False)])
+    monkeypatch.setattr(QtWidgets.QInputDialog, "getText", lambda *a, **k: next(answers))
+    warned = []
+    monkeypatch.setattr(QtWidgets.QMessageBox, "warning", lambda *a: warned.append(a[-1]))
+    win.act_muted["known"].trigger()
+    assert win.muted() == (12, 5) and "12:5" in win.act_muted["known"].text()
+    win.act_muted["known"].trigger()                 # not a rhythm: nothing changes
+    win.act_muted["known"].trigger()                 # cancelled
+    assert win.muted() == (12, 5) and len(warned) == 1
+    assert win.act_muted["known"].isChecked()
+    again = app.MainWindow()
+    assert again.muted() == (12, 5)
+    again.set_muted("off")
+    assert again.act_muted["off"].isChecked()
+    win.close()
+    again.close()

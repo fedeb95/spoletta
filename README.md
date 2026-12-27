@@ -259,6 +259,16 @@ Options:
 - `--scale N`: pixel upscaling (e.g. 3 gives 960×720).
 - `--start-line N` (`decode` only): when the header is missing, the image line
   the recording starts at.
+- `--muted-lines [RHYTHM]` (`analyze`, `combine` and `gui`): some transmitters
+  leave the sync pulse out at a fixed rhythm (UMKA-1: every 16 lines, from line
+  0), which tells the exact vertical position of an image whose header is lost.
+  Off by default; it only moves estimated positions, within the range the sync
+  pulses allow. A header always wins, and no pixel changes.
+  - `auto` (or the option alone, after the input file): finds the rhythm, any
+    period from 4 to 60 lines, if it stands out clearly; the line it starts from
+    is taken from the images of the same recording that have a header. If none
+    has, nothing is moved.
+  - `PERIOD` or `PERIOD:FIRST` (e.g. `16:0`): the rhythm is known.
 - `--start TIME`, `--location LOC`, `--station NAME`, `--satellite NAME`,
   `--tle FILE`, `--download-tle`, `--exact-location` (`decode` and
   `analyze`): see [Time and pass geometry](#time-and-pass-geometry).
@@ -337,9 +347,12 @@ reproduce exactly the clicks of a weak FM signal.
 2. **Sync pulses**: finds the line pulses, corrects the sound card clock error
    (slanted images) and detects cuts in the audio.
 3. **Vertical position**: from the header, cross-checked with each line's
-   separator tone (1500 Hz on even lines) so colours come out right; without a
-   header, by matching other receptions of the same image or from the sharp
-   start/end of the transmission. These are estimates and are reported as such.
+   separator tone (1500 Hz on even lines) so colours come out right. A header
+   too weak to be read is looked for by its known tones, all together. Without
+   a header, by matching other receptions of the same image, or from the lines
+   where the sync pulses are heard and the sharp start/end of the transmission
+   (a deep fade inside the image does not end it). These are estimates and are
+   reported as such, with the range the sync pulses allow.
 4. **Combining**: line-by-line average weighted by the noise measured on the
    sync pulse, only when the similarity between receptions has a sharp peak.
    Different images of the same series (same title and overlay, different

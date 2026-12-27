@@ -14,6 +14,7 @@ from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg, NavigationToolb
 from matplotlib.figure import Figure
 
 from . import __version__, cache, core, orbit
+from . import muted as muted_mod
 from . import notes as notes_mod
 from .result import PassResult
 from .view import (GEOMETRY_FILE, Workspace, draw_geometry, draw_overview, image_colour,
@@ -47,6 +48,10 @@ cleanups are on).</p>
 <p><b>Cleanups</b> are off by default: every pixel then comes from the received
 signal. Turn them on in the Decoding menu and decode again; their effect is
 measured and shown in the mask.</p>
+<p><b>Muted sync pulses</b>: some satellites leave the sync pulse out at a fixed
+rhythm (UMKA-1: every 16 lines). Decoding &rarr; Check positions with the muted
+sync pulses uses it to place the images whose header is lost. Off by default; it
+moves images up or down, never changes their pixels.</p>
 <p><b>Time and pass geometry</b>: when the start of the recording is known
 (UTC time in the file name, e.g. <tt>UMKA-1_20261215T202807Z.wav</tt>, or typed
 in the notes), the times are shown in UTC. With the receiving location and the
@@ -80,8 +85,10 @@ class Worker(QtCore.QThread):
     done = QtCore.Signal(object)
     failed = QtCore.Signal(str)
 
-    def __init__(self, path, cleanup, noise_spec=None, use_cache=True, keep=True):
+    def __init__(self, path, cleanup, noise_spec=None, use_cache=True, keep=True,
+                 muted=None):
         super().__init__()
+        self.muted = muted
         self.path, self.cleanup, self.noise_spec = path, cleanup, noise_spec
         # use_cache False: decode anyway, and replace what was kept. Nothing
         # is kept with a noise profile from another file (not in the fingerprint)
@@ -106,7 +113,7 @@ class Worker(QtCore.QThread):
             if not self.noise_spec and self.keep:
                 self.step("Looking for an earlier decoding", 0.0)
                 try:
-                    key = cache.fingerprint(self.path, self.cleanup)
+                    key = cache.fingerprint(self.path, self.cleanup, self.muted)
                 except OSError:
                     key = None
             res = cache.load(self.path, key, ctx) if key and self.use_cache else None
@@ -119,7 +126,8 @@ class Worker(QtCore.QThread):
                 core.log(f"Opened from the cache: decoded on {res.cached} "
                          "(Decode again to repeat it)")
             else:
-                res = PassResult(self.path, self.cleanup, self.noise_spec, self.step, ctx)
+                res = PassResult(self.path, self.cleanup, self.noise_spec, self.step, ctx,
+                                 muted=self.muted)
                 if key:
                     self.step("Keeping the decoding for next time", 0.99)
                     cache.save(res, key)
@@ -305,6 +313,19 @@ class MainWindow(QtWidgets.QMainWindow):
         info = action(m, "Cleanups are off by default: every pixel comes from the signal")
         info.setEnabled(False)
         m.addSeparator()
+        sub = m.addMenu("Check positions with the &muted sync pulses")
+        group = QtGui.QActionGroup(self)
+        self.act_muted = {}
+        for key, label in (("off", "&Off"), ("auto", "&Automatic: find their rhythm"),
+                           ("known", "&Known rhythm...")):
+            a = action(sub, label)
+            a.setCheckable(True)
+            group.addAction(a)
+            self.act_muted[key] = a
+        self.show_muted()
+        for key, a in self.act_muted.items():
+            a.triggered.connect(lambda _on=False, key=key: self.choose_muted(key))
+        m.addSeparator()
         action(m, "&Remove kept decodings", self.clear_cache).setToolTip(
             f"Decodings are kept in {cache.cache_dir()} so that a recording opens again "
             "in seconds; the oldest go above 1 GB")
@@ -358,6 +379,44 @@ class MainWindow(QtWidgets.QMainWindow):
     def cleanups(self):
         return frozenset(k for k, a in self.act_clean.items() if a.isChecked())
 
+    def muted(self):
+        """The chosen check with the muted sync pulses (see muted.parse)."""
+        try:
+            return muted_mod.parse(self.settings.value("muted_lines", "off", str))
+        except ValueError:
+            return None
+
+    def show_muted(self):
+        text = muted_mod.text_of(self.muted())
+        self.act_muted[text if text in self.act_muted else "known"].setChecked(True)
+        self.act_muted["known"].setText(
+            "&Known rhythm..." if text in ("off", "auto") else f"&Known rhythm ({text})...")
+
+    def choose_muted(self, key):
+        text = key
+        if key == "known":
+            now = muted_mod.text_of(self.muted())
+            text, ok = QtWidgets.QInputDialog.getText(
+                self, "Muted sync pulses",
+                "Every how many image lines, and from which line (UMKA-1: 16:0):",
+                text="16:0" if now in ("off", "auto") else now)
+            if ok:
+                try:
+                    muted_mod.parse(text)
+                except ValueError as e:
+                    QtWidgets.QMessageBox.warning(self, "Muted sync pulses", str(e))
+                    ok = False
+            if not ok:
+                self.show_muted()
+                return
+        self.set_muted(text)
+
+    def set_muted(self, text):
+        self.settings.setValue("muted_lines", muted_mod.text_of(muted_mod.parse(text)))
+        self.show_muted()
+        if self.result is not None and self.result.muted != self.muted():
+            self.statusBar().showMessage("Position check changed: Decode again (F5) to apply it")
+
     def busy(self):
         return self.worker is not None
 
@@ -405,7 +464,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.report.clear()
         self.setWindowTitle(f"Spoletta - {os.path.basename(path)}")
         self.worker = Worker(path, self.cleanups(), noise_spec, use_cache=use_cache,
-                             keep=not self.smoke_out)
+                             keep=not self.smoke_out, muted=self.muted())
         self.worker.progress.connect(self.on_progress)
         self.worker.logged.connect(self.report.appendPlainText)
         self.worker.done.connect(self.on_done)
@@ -1159,7 +1218,7 @@ def new_folder(parent, name):
     return path
 
 
-def main(path=None, cleanup=None, noise_spec=None):
+def main(path=None, cleanup=None, noise_spec=None, muted=None):
     # left/right move between lines in the view, not through the zoom history
     for k, key in (("keymap.back", "left"), ("keymap.forward", "right")):
         matplotlib.rcParams[k] = [v for v in matplotlib.rcParams[k] if v != key]
@@ -1173,6 +1232,8 @@ def main(path=None, cleanup=None, noise_spec=None):
     if cleanup is not None:
         for k, a in win.act_clean.items():
             a.setChecked(k in cleanup)
+    if muted is not None:
+        win.set_muted(muted)
     win.show()
     smoke = os.environ.get("SPOLETTA_SMOKE_TEST")   # "recording.wav;output_folder"
     if smoke:

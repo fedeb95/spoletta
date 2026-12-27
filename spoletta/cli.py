@@ -33,6 +33,7 @@ import sys
 import numpy as np
 
 from . import __version__, bench, orbit, record
+from . import muted as muted_mod
 from . import notes as notes_mod
 from .core import (LINE, build, check_new, combine, load, log, mask_path, noise_needed,
                    parse_cleanup, parse_noise, reset_report, save, stats_text)
@@ -100,22 +101,30 @@ def cmd_decode(a):
         log(f"Mask of modified pixels: {mask_path(a.output)}")
 
 
+def parse_muted(v):
+    try:
+        return muted_mod.parse(v)
+    except ValueError as e:
+        sys.exit(f"{e} (put a bare --muted-lines after the input file)")
+
+
 def cmd_combine(a):
-    cl = parse_cleanup(a.cleanup)
+    cl, muted = parse_cleanup(a.cleanup), parse_muted(a.muted_lines)
     noise_needed(cl, a.noise)
     check_new(a.output)
     noise = parse_noise(a.noise) if a.noise else None
     log(f"spoletta {__version__}, cleanups: {', '.join(sorted(cl)) or 'none'}")
-    combine([load(p, cl, noise) for p in a.file], a.output, cl, a.format, a.scale)
+    combine([load(p, cl, noise) for p in a.file], a.output, cl, a.format, a.scale,
+            muted)
 
 
 def cmd_analyze(a):
-    cl = parse_cleanup(a.cleanup)
+    cl, muted = parse_cleanup(a.cleanup), parse_muted(a.muted_lines)
     check_new(a.output)
     ctx = context_from_args(a)
     log(f"spoletta {__version__}, cleanups: {', '.join(sorted(cl)) or 'none'}")
     try:
-        res = PassResult(a.file, cl, a.noise, context=ctx, spectrogram=False)
+        res = PassResult(a.file, cl, a.noise, context=ctx, spectrogram=False, muted=muted)
     except RuntimeError as e:
         sys.exit(str(e))
     for ln in res.context_report(a.exact_location):
@@ -227,7 +236,17 @@ def cmd_gui(a):
     except ImportError as e:
         sys.exit(f"the window needs the 'gui' extra ({e.name} is missing), e.g.\n"
                  "  pipx install 'spoletta[gui]'")
-    app.main(a.file, parse_cleanup(a.cleanup), a.noise)
+    app.main(a.file, parse_cleanup(a.cleanup), a.noise,
+             None if a.muted_lines is None else
+             muted_mod.text_of(parse_muted(a.muted_lines)))
+
+
+def add_muted(p):
+    p.add_argument("--muted-lines", nargs="?", const="auto", metavar="RHYTHM",
+                   help="without a header, check the vertical position with the sync pulses "
+                        "that the transmitter leaves out at a fixed rhythm: auto (find it; "
+                        "also the option alone), PERIOD or PERIOD:FIRST in image lines "
+                        "(UMKA-1: 16:0). Off by default")
 
 
 def main(argv=None):
@@ -248,6 +267,7 @@ def main(argv=None):
     for p in (c, z):
         p.add_argument("-o", "--output", required=True, help="new folder for the results")
         p.add_argument("--format", default="png", choices=["png", "jpg"])
+        add_muted(p)
     for p in (d, z):
         p.add_argument("--start", metavar="TIME",
                        help="UTC start of the recording, e.g. 2026-12-15T20:28:07Z "
@@ -281,6 +301,7 @@ def main(argv=None):
     g.add_argument("--cleanup", nargs="?", const="all", metavar="LIST",
                    help="same as for 'analyze'")
     g.add_argument("--noise", metavar="FILE:START-END", help="same as for 'analyze'")
+    add_muted(g)
     n = sub.add_parser("notes", help="show or change the reception notes of a recording "
                                      "(kept in REC.wav.spoletta.json)")
     n.add_argument("file")

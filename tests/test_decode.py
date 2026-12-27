@@ -189,3 +189,71 @@ def test_decode_without_robot36_says_so(tmp_path):
     path = write_wav(tmp_path / "pulses.wav", 0.8 * x)
     with pytest.raises(SystemExit, match="Robot36"):
         cli.main(["decode", path, "-o", str(tmp_path / "x.png"), "--start-line", "0"])
+
+
+def noisy_lines(x, first, last, level, seed=7):
+    """White noise at `level` times the signal RMS on image lines first..last-1
+    (encode() rounds a line to 6614 samples)."""
+    rng = np.random.default_rng(seed)
+    start = 2 * FS + int(1.41 * FS)
+    a, b = start + first * 6614, start + last * 6614
+    x[a:b] += level * np.std(x) * rng.standard_normal(b - a).astype(np.float32)
+
+
+def with_noise_floor(x, level, seed=8):
+    rng = np.random.default_rng(seed)
+    return x + level * np.std(x) * rng.standard_normal(len(x)).astype(np.float32)
+
+
+def test_deep_fade_is_not_the_end_of_the_image():
+    """The signal is lost for 80 lines and comes back: the fade looks like the
+    sharp end of a transmission, but the lines received after it belong to the
+    same image (they were left out, with the image 130 lines too low)."""
+    x, _ = make_signal()
+    x = with_noise_floor(x, 0.3)
+    noisy_lines(x, 110, 190, 12)
+    head = 2 * FS + int(1.41 * FS)
+    rng = np.random.default_rng(9)       # no header at all: noise in its place
+    x[:head] = 0.3 * rng.standard_normal(head)
+    r = core.Recording("fade", FS, (x / np.max(np.abs(x))).astype(np.float32))
+    assert r.hdr is None
+    groups = core.group([r])
+    s = max((s for g in groups for s in g), key=lambda s: len(s["t"]))
+    line0 = (s["t"][0] - s["base"] * r.T) / FS
+    assert abs(line0 - head / FS) < 2.5 * core.LINE
+
+
+def test_weak_header_is_read_from_its_known_tones():
+    x, _ = make_signal()
+    head = 2 * FS + int(1.41 * FS)
+    rng = np.random.default_rng(4)
+    noise = rng.standard_normal(len(x)).astype(np.float32) * np.std(x)
+    noise[head:] *= 0.3
+    x = x + 3 * noise
+    x = (x / np.max(np.abs(x))).astype(np.float32)
+    # the plain search misses it, and finds only the tone after the image
+    plain = core.header(FS, core.demodulate(FS, x, False, core.HEADER_BAND)[0])[0]
+    assert plain is None or plain > head + 200 * 6614
+    r = core.Recording("weak", FS, x)
+    assert r.hdr_weak and r.vis == core.VIS_ROBOT36
+    assert abs(r.hdr / FS - head / FS) < 0.01
+    assert "weak: recognised from its known tones" in r.describe()
+
+
+def test_no_weak_header_in_noise_or_silence():
+    """Noise stronger at low frequencies, as from a receiver, and a muted
+    stretch with chance tones must not pass for a header."""
+    rng = np.random.default_rng(5)
+    n = 30 * FS
+    x = np.convolve(rng.standard_normal(n), np.ones(12) / 12, "same").astype(np.float32)
+    x[n // 2:] *= 1e-4
+    a = 20 * FS
+    for k, hz in ((0, 1200), (1, 1300)):       # two chance tones, as heard once
+        i = np.arange(int(0.03 * FS))
+        x[a + k * len(i):a + (k + 1) * len(i)] = np.sin(2 * np.pi * hz * i / FS) * 0.01
+    xb = core.level_noise(FS, x)
+    lines = np.arange(a + int(0.3 * FS) - 60 * 6614, n - 6614, 6614)
+    assert core.weak_header(FS, xb, [dict(t=lines)]) is None
+    c = np.array([core.tone_share(FS, xb, t, core.SYNC, 1200)
+                  for t in range(0, n // 2 - FS, 1500)])
+    assert np.mean(1 / core.noise_law(c, core.SYNC) > 20) < 0.02

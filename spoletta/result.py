@@ -50,14 +50,15 @@ class PassResult:
     afterwards with set_context, without decoding again."""
 
     def __init__(self, path, cleanup, noise_spec=None, progress=None, context=None,
-                 spectrogram=True):
+                 spectrogram=True, muted=None):
         self.path, self.cleanup = path, frozenset(cleanup)
+        self.muted = muted      # check with the muted sync pulses (muted.parse)
         self.title = os.path.basename(path)
         self.cached = None      # when it comes from the cache: when it was decoded
         fs, x, tx, recs = core.analyze_pass(path, self.cleanup, noise_spec, progress)
         for r in recs:
             core.log(r.describe())
-        self.groups = core.group(recs)
+        self.groups = core.group(recs, muted)
         self.fs, self.tx, self.recs = fs, tx, recs
         self.n_samples = len(x)
         self.report = list(core.REPORT)     # what report.txt starts with when saved

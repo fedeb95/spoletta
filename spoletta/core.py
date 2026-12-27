@@ -33,6 +33,10 @@ MIN_KEEP = 10     # good lines for a segment of its own (weak, position estimate
 MIN_GAP = 0.10    # how far the peak must exceed the typical similarity
 MIN_SHARP = 0.05  # how far the peak exceeds offsets 4-10 lines away (narrow peak)
 MAX_LINES_BEFORE_HEADER = 10  # good lines allowed before a header (noise lining up)
+WEAK_HEADER = 14  # evidence (natural log) for a weak header: chance < 1 in a million
+# from a line to the next: strong, weak or lost signal. It fades step by step:
+# going from strong to lost at once is the transmission that ends
+FADING = np.array([[0.95, 0.0499, 0.0001], [0.10, 0.80, 0.10], [0.0001, 0.0499, 0.95]])
 MIN_SEG_SYNCS = 12  # phase-consistent sync pulses needed for a segment (1.8 s)
 # Different images of one series share title and overlay graphics: they give a
 # medium similarity with a broad peak. The same image gives a narrow peak.
@@ -295,6 +299,77 @@ def header(fs, f):
     return None, None
 
 
+def level_noise(fs, x):
+    """The audio in HEADER_BAND with its noise made level across the band (only
+    to look for tones, never for pixels). A receiver's noise is stronger at some
+    frequencies, and there it would pass for a tone. The noise is measured on
+    the frames of the recording that look like noise: energy spread over the
+    whole band. With less than 1 s of them the band is left as it is."""
+    n = 1024
+    fr = np.fft.rfftfreq(n, 1 / fs)
+    b = np.flatnonzero((fr >= HEADER_BAND[0] - 50) & (fr <= HEADER_BAND[1] + 50))
+    win = np.hanning(n).astype(np.float32)
+    P = np.array([np.abs(np.fft.rfft(x[i:i + n] * win)[b]) ** 2
+                  for i in range(0, len(x) - n, n)]).reshape(-1, len(b)) + 1e-12
+    flat = np.log(P).mean(axis=1) - np.log(P.mean(axis=1))
+    P = P[(flat > -1.0) & (P.mean(axis=1) > 1e-9)]
+    gain = np.ones(len(b))
+    if len(P) * n >= fs:
+        gain = 1 / np.sqrt(gaussian_filter((P / P.mean(axis=1, keepdims=True)).mean(axis=0), 1))
+    m = len(x)
+    X = np.fft.rfft(x)
+    f = np.fft.rfftfreq(m, 1 / fs)
+    X *= np.interp(f, fr[b], gain) * np.clip((f - HEADER_BAND[0]) / 50 + 0.5, 0, 1) \
+        * np.clip((HEADER_BAND[1] - f) / 50 + 0.5, 0, 1)
+    return np.fft.irfft(X, m)
+
+
+def tone_share(fs, xb, t, dur, hz):
+    """Share of the energy at hz in a stretch of the audio from level_noise:
+    1 = pure tone. Not a number outside the recording."""
+    a, n = int(round(t)), int(round(dur * fs))
+    if a < 0 or a + n > len(xb):
+        return np.nan
+    seg = xb[a:a + n]
+    e = float(np.dot(seg, seg)) * n / 2
+    if e <= 0:
+        return 0.0
+    return abs(np.dot(seg, np.exp(-2j * np.pi * hz / fs * np.arange(n)))) ** 2 / e
+
+
+def noise_law(share, dur):
+    """How often noise alone gives this share (probability density), whatever
+    the volume. 1 / noise_law is the evidence for a tone of unknown strength:
+    20 comes up by chance less than once in 20."""
+    dof = (HEADER_BAND[1] - HEADER_BAND[0]) * dur     # independent values in the stretch
+    return dof * (1 - np.minimum(share, 0.99)) ** (dof - 1)
+
+
+def weak_header(fs, xb, segs):
+    """Robot36 header too weak for header(): its tones are all known, so they are
+    looked for together, just before each line of the segments. Returns the start
+    (samples) of the first image line, or None."""
+    vis = [1200] + [1100 if (VIS_ROBOT36 >> i) & 1 else 1300 for i in range(7)]
+    vis += [1100 if bin(VIS_ROBOT36).count("1") % 2 else 1300, 1200]
+    best = (WEAK_HEADER, None)
+    for s in segs:
+        for t in s["t"]:
+            # half and half, and at most 100 to 1: no single block decides alone,
+            # neither one lost in a fade nor a chance tone in a muted stretch
+            def score(tones, t0):
+                c = np.array([tone_share(fs, xb, t0 + i * 0.03 * fs, 0.03, hz)
+                              for i, hz in enumerate(tones)])
+                c = c[~np.isnan(c)]
+                return float(np.sum(np.log(0.5 + 0.5 * np.minimum(100, 1 / noise_law(c, 0.03)))))
+            v = score(vis, t - 0.30 * fs)
+            if v < WEAK_HEADER / 2:      # the leader alone could be a grey picture
+                continue
+            v += score([1900] * 10, t - 0.60 * fs) + score([1900] * 10, t - 0.91 * fs)
+            if v > best[0]:
+                best = (v, float(t))
+    return best[1]
+
+
 # --- line extraction ---------------------------------------------------------
 def prefix_sum(f):
     """Cumulative sum of f with a leading 0, for scan(): computed once per
@@ -385,7 +460,20 @@ class Recording:
         # the header (timing and VIS code only, no pixels) reads from its own
         # demodulation with a slightly narrower band, which finds it more reliably
         self.hdr, self.vis = header(fs, demodulate(fs, x, False, HEADER_BAND)[0])
+        xb = level_noise(fs, x)
+        for s in self.segs:
+            s["sync"] = np.array([tone_share(fs, xb, t, SYNC, 1200) for t in s["t"]])
+        self.hdr_weak = False
         self._place_header()
+        if self.hdr is None:       # none, or a tone that only looked like one
+            ignored = self.hdr_ignored
+            self.hdr = weak_header(fs, xb, self.segs)
+            if self.hdr is not None:
+                self.vis, self.hdr_weak = VIS_ROBOT36, True
+                self._place_header()
+                self.hdr_weak = self.hdr is not None
+            self.hdr_ignored = ignored
+        del xb
         self.metrics = signal_metrics(fs, f, self.segs, self.T)
         self.metrics_plain = (signal_metrics(fs, f_plain, self.segs, self.T)
                               if f is not f_plain else None)
@@ -465,6 +553,8 @@ class Recording:
                ("unreadable" if self.vis is None else
                 f"{self.vis}{' (Robot36)' if self.vis == VIS_ROBOT36 else ' (NOT Robot36!)'}"))
         hdr = f"found at {self.hdr / self.fs:.2f}s" if self.hdr else "missing"
+        if self.hdr and getattr(self, "hdr_weak", False):
+            hdr += " (weak: recognised from its known tones)"
         if self.hdr_ignored:
             hdr += (f" (a header-like tone at {self.hdr_ignored / self.fs:.2f}s was ignored: "
                     "image lines come before it)")
@@ -622,6 +712,50 @@ def place_by_sync_run(s):
     if dens_start >= 0.8:
         return int(-first), "from the sharp start of the transmission"
     return int(round((H - 1) / 2 - (first + last) / 2)), "by centring the received lines"
+
+
+def place_by_sync(s):
+    """Without a header: where the 240 lines of the image can be, given how well
+    the sync pulse of each line is heard. The signal may fade out and come back
+    inside the image, so a stretch of noise does not end it; but it fades
+    gradually, while a transmission starts and ends at once. Returns (first
+    line, lowest, highest): the median and the 95% range."""
+    c = s.get("sync")
+    if c is None:
+        c = np.where(s["noise"] < GATE_HZ, 0.9, 0.05)
+    K = len(c)
+    law = noise_law(c, SYNC)
+    # evidence against noise only, per line, for a strong, weak or lost signal
+    # (a strong one may still miss a pulse now and then)
+    ev = np.stack([0.9 * (c > 0.6) / 0.4 / law + 0.1, 1 / law, np.ones(K)])
+    ev[:, np.isnan(c)] = 1.0
+    bases = np.array([b for b in range(1 - K, H) if s["par0"] is None or b % 2 == s["par0"]])
+    # likelihood over all the ways the signal may have come and gone, for every
+    # position at once
+    state = np.full((3, len(bases)), 1 / 3)
+    logl = np.zeros(len(bases))
+    for y in range(H):
+        k = y - bases
+        inside = (k >= 0) & (k < K)
+        state = FADING.T @ state * np.where(inside, ev[:, np.clip(k, 0, K - 1)], 1.0)
+        tot = state.sum(axis=0)
+        logl += np.log(tot)
+        state /= tot
+    cum = np.cumsum(np.exp(logl - logl.max()))
+    return tuple(int(bases[np.searchsorted(cum, q * cum[-1])]) for q in (0.5, 0.025, 0.975))
+
+
+def place_without_header(s):
+    """First image line of a segment without a header, how it was estimated, and
+    the range the sync pulses allow. A sharp start or end tells the exact line,
+    but a deep fade can look like one: it counts only inside that range."""
+    b0, lo, hi = place_by_sync(s)
+    b1, how = place_by_sync_run(s)
+    if s["par0"] is not None and b1 % 2 != s["par0"]:
+        b1 += 1
+    if how.startswith("from the sharp") and lo - 3 <= b1 <= hi + 3:
+        return b1, how, min(lo, b1), max(hi, b1)
+    return b0, "from the lines where the sync pulses are heard", lo, hi
 
 
 def denoise(Y, C, N):
@@ -786,10 +920,17 @@ def noise_needed(cleanup, noise_arg):
                  "(or use 'analyze', which finds it by itself)")
 
 
-def group(recs):
+def group(recs, muted=None):
     """Group the segments of the recordings by image and place them vertically.
     Returns a list of groups (lists of segments); each placed segment gets
-    'base' (image line of its first line) and 'rec' (its Recording)."""
+    'base' (image line of its first line) and 'rec' (its Recording).
+    muted: check the estimated positions with the muted sync pulses (what
+    muted.parse returns; None: no check)."""
+    rhythm = None
+    if muted is not None:
+        from . import muted as muted_mod
+        rhythm = muted_mod.find(recs, muted, log)
+
     def ref_of(segs):
         cv = Canvas()
         for s in segs:
@@ -847,15 +988,25 @@ def group(recs):
         good = int((s["noise"] < GATE_HZ).sum())
         if good >= MIN_KEEP:
             pos = s.get("pos")
-            if good >= MIN_LINES and pos and pos[0] >= 0.4 and pos[3] >= MIN_GAP:
+            b0, how, lo, hi = place_without_header(s)
+            if good >= MIN_LINES and pos and pos[0] >= 0.4 and pos[3] >= MIN_GAP \
+                    and lo - 2 <= pos[1] <= hi + 2:
                 s["base"] = pos[1]
                 how = ("from the overlay shared with the other images "
                        f"(similarity {pos[0]:.2f})")
             else:
-                b0, how = place_by_sync_run(s)
-                if s["par0"] is not None and b0 % 2 != s["par0"]:
-                    b0 += 1
                 s["base"] = b0
+                if hi > lo:
+                    how += f" (the sync pulses allow {lo} to {hi})"
+            if rhythm is not None:
+                b = muted_mod.position(rhythm, s, s["base"], lo, hi)
+                if b is None:
+                    how += ", not confirmed by the muted lines"
+                elif b == s["base"]:
+                    how += ", confirmed by the muted lines"
+                else:
+                    how += f", corrected from {s['base']} with the muted lines"
+                    s["base"] = b
             s["rec"] = r
             groups.append([s])
             if good >= MIN_LINES:
@@ -884,11 +1035,11 @@ def group_name(gi, g):
     return f"image{gi + 1}_{kind}_{tag}", names
 
 
-def combine(recs, outdir, cleanup, ext, scale):
+def combine(recs, outdir, cleanup, ext, scale, muted=None):
     """Group by image, align, combine and save into outdir (must be new)."""
     for r in recs:
         log(r.describe())
-    groups = group(recs)
+    groups = group(recs, muted)
     save_results(recs, groups, outdir, cleanup, ext, scale)
 
 

@@ -2,6 +2,19 @@
 
 ## 0.5.0 (unreleased)
 
+- **Optional check of the position with the muted sync pulses**
+  (`--muted-lines`, *Decoding → Check positions with the muted sync pulses*):
+  some satellites leave the sync pulse out at a fixed rhythm, which tells the
+  exact line where the header is lost. The rhythm is found in the recording or
+  given (UMKA-1: `16:0`). Off by default.
+- **Images without a readable header are placed better.** A deep fade could
+  pass for the end of the transmission: the image was placed too low and the
+  lines received after the fade were left out. The position must now agree
+  with every line where the sync pulse is heard, and the report gives the
+  range the pulses allow.
+- **Weak headers are recognised** from their known tones, looked for all
+  together, also when a tone after the image had been taken for the header.
+  Pixels are decoded as before: only their position can change.
 - **Weak transmissions without a header** are no longer left out: with too
   few good lines to compare with the other images (from 10 good lines) they
   become an image of their own, with the vertical position estimated and

@@ -2,7 +2,7 @@
 
 One folder per decoding in the user's cache folder (~/.cache/spoletta on
 Linux), named after a fingerprint of what the result depends on: the bytes of
-the recording, the version of Spoletta and the cleanups. A recording that
+the recording, the version of Spoletta and the options. A recording that
 changes (e.g. exported again) is decoded again. Nothing is written next to
 the recording.
 
@@ -22,9 +22,10 @@ import time
 import numpy as np
 
 from . import __version__, core
+from . import muted as muted_mod
 from .result import PassResult
 
-FORMAT = 1
+FORMAT = 2         # 2: weak headers, position from the sync pulses
 LIMIT_BYTES = 1 << 30      # oldest decodings are removed above this size
 DRAWN_ONLY = {"f"}         # Recording attributes stored at half precision
 
@@ -41,10 +42,12 @@ def cache_dir():
     return os.path.join(base, "spoletta")
 
 
-def fingerprint(path, cleanup):
+def fingerprint(path, cleanup, muted=None):
     h = hashlib.sha256()
     h.update(f"spoletta {__version__} cache {FORMAT}\n".encode())
     h.update((",".join(sorted(cleanup)) + "\n").encode())
+    if muted is not None:
+        h.update(f"muted lines {muted_mod.text_of(muted)}\n".encode())
     with open(path, "rb") as fh:
         for block in iter(lambda: fh.read(1 << 20), b""):
             h.update(block)
@@ -142,7 +145,7 @@ def save(res, key):
         meta = dict(
             format=FORMAT, version=__version__, title=res.title,
             decoded=time.strftime("%Y-%m-%d %H:%M"),
-            cleanup=sorted(res.cleanup), fs=res.fs, n_samples=res.n_samples,
+            cleanup=sorted(res.cleanup), muted=muted_mod.text_of(res.muted), fs=res.fs, n_samples=res.n_samples,
             tx=[[int(p), int(q)] for p, q in res.tx], report=res.report,
             recs=[enc.rec(r) for r in res.recs],
             groups=enc.seg_refs(res.groups),
@@ -185,6 +188,7 @@ def load(path, key, context=None):
         res = PassResult.__new__(PassResult)
         res.path, res.title = path, os.path.basename(path)
         res.cleanup = frozenset(meta["cleanup"])
+        res.muted = muted_mod.parse(meta["muted"])
         res.fs, res.n_samples = meta["fs"], meta["n_samples"]
         res.tx = [(p, q) for p, q in meta["tx"]]
         res.recs = recs
