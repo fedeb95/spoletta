@@ -197,6 +197,30 @@ def test_stop_from_another_process(tmp_path, spawn_fake):
     assert not os.path.exists(record.stop_path())
 
 
+def test_status_file_busy_for_an_instant(monkeypatch):
+    """Windows refuses to open the status while the recorder replaces it, and
+    to replace it while the window reads it: neither may look like "no
+    recording", nor lose the last status."""
+    record.write_status(dict(finished=False, heartbeat=time.time(), seconds=1))
+    busy = [0]
+
+    def sometimes(real):
+        def call(*a, **k):
+            if "recorder.json" in str(a[-1 if real is os.replace else 0]) and busy[0]:
+                busy[0] -= 1
+                raise PermissionError(13, "Permission denied")
+            return real(*a, **k)
+        return call
+    monkeypatch.setattr(record, "open", sometimes(open), raising=False)
+    busy[0] = 3
+    assert record.is_running() and busy[0] == 0
+    monkeypatch.setattr(record.os, "replace", sometimes(os.replace))
+    monkeypatch.setattr(record, "open", open, raising=False)
+    busy[0] = 3
+    record.write_status(dict(finished=True, heartbeat=time.time(), seconds=2))
+    assert busy[0] == 0 and record.read_status()["seconds"] == 2
+
+
 def test_input_choice_and_silent_input(tmp_path):
     """The radio on the second input of a stereo sound card: recording input 1
     warns that it is silent; recording input 2 gets the signal."""

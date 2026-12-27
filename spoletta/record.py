@@ -83,11 +83,25 @@ def log_path():
     return os.path.join(state_dir(), "recorder.log")
 
 
+def _retry(action, tries=20, wait=0.01):
+    """On Windows a file cannot be opened at the instant another process is
+    replacing it, nor replaced while another process reads it: try again."""
+    for k in range(tries):
+        try:
+            return action()
+        except PermissionError:
+            if k == tries - 1:
+                raise
+            time.sleep(wait)
+
+
 def read_status():
     """The recorder's last status, or None."""
-    try:
+    def read():
         with open(status_path(), encoding="utf-8") as fh:
             return json.load(fh)
+    try:
+        return _retry(read)
     except (OSError, ValueError):
         return None
 
@@ -106,7 +120,7 @@ def request_stop(reason="stopped"):
     tmp = stop_path() + f".{os.getpid()}.tmp"
     with open(tmp, "w", encoding="utf-8") as fh:
         fh.write(reason)
-    os.replace(tmp, stop_path())            # never seen half written
+    _retry(lambda: os.replace(tmp, stop_path()))    # never seen half written
 
 
 def stop_reason():
@@ -802,7 +816,7 @@ def write_status(data):
     tmp = status_path() + f".{os.getpid()}.tmp"
     with open(tmp, "w", encoding="utf-8") as fh:
         json.dump(data, fh)
-    os.replace(tmp, status_path())
+    _retry(lambda: os.replace(tmp, status_path()))
 
 
 def recover_interrupted(say=print):
