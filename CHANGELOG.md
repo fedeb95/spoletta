@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.5.0 (unreleased)
+## 0.5.0 (2026-12-30)
 
 - **Optional check of the position with the muted sync pulses**
   (`--muted-lines`, *Decoding → Check positions with the muted sync pulses*):

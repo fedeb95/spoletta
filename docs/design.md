@@ -317,7 +317,7 @@ computed after decoding and can change (new notes) without decoding again.
 Line times use the nominal sample rate: the sound card clock error (around
 100 ppm) shifts them by less than 0.1 s over a 10-minute pass.
 
-### Milestone 3: recording from the sound card (v0.5)
+### Milestone 3: recording from the sound card (v0.5.0)
 
 Decided on 2026-12-18. Not losing audio comes before everything else in this
 milestone: stability and bounded memory.
