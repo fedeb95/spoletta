@@ -6,6 +6,7 @@ import os
 import signal
 import subprocess
 import sys
+import threading
 import time
 
 import numpy as np
@@ -68,8 +69,17 @@ def test_losses_filled_with_silence_and_noted(tmp_path):
 def test_slow_writer_loses_nothing_silently(tmp_path):
     card = FakeCard(48000, 1, {"speed": 10})
     rec = Recorder(str(tmp_path), "T", fs=48000, duration=8, card=card, ring_seconds=2)
-    rec.hold_writer = time.monotonic() + 0.6   # the disk "freezes" for ~6 s of audio
+    # the disk "freezes" for 5 s of audio, counted on the card: how fast the
+    # fake card really goes depends on the computer
+    rec.hold_writer = float("inf")
+
+    def release():
+        wait_for(lambda: card.sent >= 5 * 48000)
+        rec.hold_writer = 0.0
+    th = threading.Thread(target=release, daemon=True)
+    th.start()
     rec.run()
+    th.join()
     (f,) = rec.files
     x, fs = sf.read(f["path"], dtype="int16")
     assert len(x) == card.sent                       # every frame accounted for
@@ -118,7 +128,6 @@ def test_memory_does_not_grow(tmp_path):
     card = FakeCard(8000, 1, {"speed": 400, "block": 1024})
     rec = Recorder(str(tmp_path), "T", fs=8000, duration=3600, card=card)
     samples = []
-    import threading
     th = threading.Thread(target=rec.run)
     th.start()
     while th.is_alive():
