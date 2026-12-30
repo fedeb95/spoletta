@@ -28,4 +28,7 @@ if sys.platform == "darwin":
     app = BUNDLE(coll, name="Spoletta.app", icon=icon_png,  # noqa: F821
                  bundle_identifier="io.github.fedeb95.spoletta",
                  info_plist={"CFBundleShortVersionString": version,
-                             "NSHighResolutionCapable": True})
+                             "NSHighResolutionCapable": True,
+                             # without it macOS refuses the sound card input
+                             "NSMicrophoneUsageDescription":
+                             "Spoletta records the receiver's audio from the sound card."})

@@ -59,6 +59,7 @@
 - `spoletta record` starts without loading the decoder (under a second).
 - New dependency in the `gui` extra (and a `record` extra): `sounddevice`
   (PortAudio).
+- **macOS downloads**: a `.dmg` for Apple Silicon and one for Intel.
 
 ## 0.4.0 (2026-12-18)
 

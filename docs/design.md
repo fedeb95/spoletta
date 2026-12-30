@@ -50,11 +50,13 @@ These hold for every version and every feature.
 Installers, built by GitHub Actions on each release:
 
 - **Windows**: `.exe` installer (and a portable `.zip`).
+- **macOS**: `.dmg` for Apple Silicon and for Intel.
 - **Linux**: AppImage; Flathub later.
 
 **Code signing**: the first releases are **unsigned**. The README explains
 how to open the program the first time (Windows SmartScreen: "More info" →
-"Run anyway"). Signing is an open decision (section 9).
+"Run anyway"; macOS: System Settings → Privacy & Security → "Open Anyway").
+Signing is an open decision (section 9).
 
 ## 4. Architecture
 
@@ -265,7 +267,7 @@ scrolling and images forming line by line.
 
 1. Versions follow semantic versioning; each release has a changelog entry.
 2. A tag `vX.Y.Z` on `main` starts GitHub Actions:
-   - tests on Windows and Linux;
+   - tests on Windows, macOS and Linux;
    - wheel and source package → PyPI (Trusted Publishing, no stored password);
    - PyInstaller builds on each operating system → installers attached to the
      GitHub Release.
@@ -290,7 +292,8 @@ does, and saves the images.
 - [x] Measures: SNR, longest good stretch, tone offset; per image and per
       transmission.
 - [x] Tests and CI on the three operating systems.
-- [x] PyPI publishing; installers for Windows and Linux on GitHub Releases.
+- [x] PyPI publishing; installers for Windows and Linux on GitHub Releases
+      (macOS from v0.5.0).
 - [x] README: installation per operating system, first launch of unsigned
       installers, screenshots.
 
@@ -401,12 +404,6 @@ on real passes. It corrects misplaced lines; it does not recover signal.
 
 ## 9. Open decisions
 
-- **macOS**: supported, but its installer and its CI are switched off for now
-  (GitHub's macOS runners kept the builds waiting), so the README does not
-  offer a macOS download. On a Mac, Spoletta is installed with pipx. The build
-  steps for a `.dmg` stay in the workflow; to bring them back, add
-  `macos-latest` to the test and installer matrices, test it, and list the
-  download in the README.
 - **Code signing**: Apple Developer Program (about 99 USD a year) for macOS;
   a free open-source signing service (e.g. SignPath) or a paid certificate
   for Windows.
