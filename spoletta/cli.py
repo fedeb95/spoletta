@@ -32,7 +32,7 @@ import sys
 
 import numpy as np
 
-from . import __version__, bench, orbit, record
+from . import __version__, bench, orbit, record, smeter
 from . import muted as muted_mod
 from . import notes as notes_mod
 from .core import (LINE, build, check_new, combine, load, log, mask_path, noise_needed,
@@ -94,9 +94,12 @@ def cmd_decode(a):
             info.append("Satellite: " + orbit.geometry_text(*ctx.geo.at(t + LINE / 2)))
         for ln in info[-2 if ctx.geo is not None else -1:]:
             log(ln)
+    signal = smeter.report_line(smeter.estimate(r.segs))
+    info.append(signal)
     im, mask, st = build(r.segs, cl)
     save(im, a.output, a.scale, mask, info)
     log(f"Saved {a.output}: {stats_text(st)}")
+    log(signal)
     if mask is not None:
         log(f"Mask of modified pixels: {mask_path(a.output)}")
 

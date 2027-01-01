@@ -388,6 +388,13 @@ def scan(fs, cs, start, dur):
     return (cs[b] - cs[a]) / np.maximum(b - a, 1)
 
 
+def sync_noise(fs, f, t):
+    """Noise (Hz) inside the sync pulse of the line starting at t; 400 when
+    the pulse is not there."""
+    sy = f[int(t + 0.001 * fs):int(t + 0.008 * fs)]
+    return float(np.std(sy)) if abs(np.median(sy) - 1200) < 100 else 400.0
+
+
 def to_lum(fr):
     return np.clip((fr - 1500) / HZ_PER_LEVEL, 0, 255)
 
@@ -457,6 +464,9 @@ class Recording:
         self.noise_applied = "noise" in self.cleanup and Pn is not None
         self.f = f             # demodulated frequency the image was built from
         self._build(fs, f, rep.astype(np.float32))
+        if f is not f_plain:       # the noise received, for the signal strength
+            for s in self.segs:
+                s["noise_rx"] = np.array([sync_noise(fs, f_plain, t) for t in s["t"]])
         # the header (timing and VIS code only, no pixels) reads from its own
         # demodulation with a slightly narrower band, which finds it more reliably
         self.hdr, self.vis = header(fs, demodulate(fs, x, False, HEADER_BAND)[0])
@@ -503,9 +513,7 @@ class Recording:
                                 CSCAN * sc))
                 a = int(t + (SYNC + PORCH + YSCAN) * fs * sc + 0.0005 * fs)
                 sepf = float(np.median(f[a:a + round(0.0035 * fs)]))
-                sy = f[int(t + 0.001 * fs):int(t + 0.008 * fs)]
-                noise = float(np.std(sy)) if abs(np.median(sy) - 1200) < 100 else 400.0
-                rows.append((y, c, sepf, noise, t, rr))
+                rows.append((y, c, sepf, sync_noise(fs, f, t), t, rr))
             s["Y"] = np.array([r[0] for r in rows])
             s["C"] = np.array([r[1] for r in rows])
             s["sep"] = np.array([r[2] for r in rows])
@@ -1048,6 +1056,7 @@ def save_results(recs, groups, outdir, cleanup, ext="png", scale=1, info=None):
     which must not exist yet. Returns the paths of the images written.
     info(gi) -> text lines stored inside image gi (None for the per-recording
     images)."""
+    from . import smeter        # it needs this module
     info = info or (lambda gi: None)
     os.makedirs(outdir)
     written = []
@@ -1066,6 +1075,7 @@ def save_results(recs, groups, outdir, cleanup, ext="png", scale=1, info=None):
         save(im, os.path.join(outdir, fn), scale, mask, info(gi))
         written.append(os.path.join(outdir, fn))
         log(f"Image {gi + 1}: from {', '.join(names)} -> {fn}: {stats_text(st)}")
+        log(f"   {smeter.report_line(smeter.estimate(g))}")
     log(f"Results in {outdir}" + (" (each image has a _mask.png of modified pixels)"
                                   if cleanup else ""))
     with open(os.path.join(outdir, "report.txt"), "w", encoding="utf-8") as fh:

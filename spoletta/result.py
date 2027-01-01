@@ -7,7 +7,7 @@ import os
 import numpy as np
 from scipy.signal import resample_poly, spectrogram
 
-from . import __version__, core, orbit
+from . import __version__, core, orbit, smeter
 from . import notes as notes_mod
 
 SPEC_MAX_HZ = 3000
@@ -68,7 +68,8 @@ class PassResult:
             stem, names = core.group_name(gi, g)
             self.images.append(dict(im=np.asarray(im), mask=None if mask is None
                                     else np.asarray(mask), stats=st, stem=stem))
-            core.log(f"Image {gi + 1}: {stem}: {core.stats_text(st)}")
+            core.log(f"Image {gi + 1}: {stem}: {core.stats_text(st)}; "
+                     f"signal {smeter.text(self.signal(gi))}")
         # the spectrogram is all the view needs of the audio: once it is made,
         # the samples are let go (they are the largest thing in memory)
         self.spec = None
@@ -155,6 +156,10 @@ class PassResult:
         k = self.image_lines(gi)
         return self.span(self.lt[k].min(), self.lt[k].max() + core.LINE) if len(k) else ""
 
+    def signal(self, gi):
+        """Estimated signal strength of image gi (smeter.estimate)."""
+        return smeter.estimate(self.groups[gi])
+
     def peak(self):
         """(seconds, elevation) of the highest point during the recording."""
         if not self.has_geometry:
@@ -192,6 +197,7 @@ class PassResult:
         out = [ln for ln in out if not ln.startswith("Start")]
         if gi is not None:
             out.append(f"Lines received: {self.image_time(gi)}")
+            out.append(smeter.report_line(self.signal(gi)))
             g = self.image_geometry(gi)
             if g:
                 out.append(f"Satellite: {g}")

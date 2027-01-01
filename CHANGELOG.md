@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- **Estimated signal strength (S1 to S9) of every image**, for the comments of
+  the ARISS form and other reception reports: with the measures, in the image
+  list, in the report and in the metadata of the saved images. Worked out from
+  the quieting of the FM audio; the README tells its limits. The images do
+  not change.
+- Recording window: **live spectrogram of the selected input before
+  recording**, next to the input levels. It used to start with the recording
+  only, and after one it stayed still on the old picture.
+
 ## 0.5.0 (2026-12-30)
 
 - **Optional check of the position with the muted sync pulses**

@@ -116,7 +116,8 @@ Not losing audio comes first:
 - Before you press Start, the window shows the live level of every input of
   the sound card: the radio's noise should sit around -30 to -15 dBFS and
   never reach 0 dBFS (clipping). Set the radio's volume and the sound card's
-  gain there.
+  gain there. Below, a scrolling spectrogram previews the input that will be
+  recorded; nothing is written until Start.
 - Choose the input the radio is plugged into (*Input* in the window,
   `--input` on the command line; on a stereo input 1 is left, 2 is right).
   An input that records silence is reported after a few seconds: the radio
@@ -326,7 +327,30 @@ them, so no reference image is needed:
 
 - **noise**: deviation from 1200 Hz inside the sync pulse, in grey levels out
   of 255 (lower is better);
-- **edge**: width of the 1200→1500 Hz step, in pixels (lower is sharper).
+- **edge**: width of the 1200→1500 Hz step, in pixels (lower is sharper);
+- **signal**: estimated strength of the radio signal during each image, S1 to
+  S9, for reception reports.
+
+### Signal strength, for the ARISS form
+
+The [ARISS gallery](https://ariss-usa.org/ARISS_SSTV/submit.php) asks for the
+"signal strength (S1 to S9)" in the comments of each image. Spoletta
+estimates it from the recording, as in `S6 (from S4 to S7 during the image,
+about -112 dBm)`: the median over the lines of the image, lost ones included,
+then the range without the weakest and the strongest tenth. It is shown with
+the measures, in the report and in the metadata of the saved images.
+
+The audio of an FM receiver does not carry the strength of the signal, but the
+stronger the signal, the lower the noise: Spoletta measures the noise in the
+sync pulses and works the level back, in the S units of the IARU for VHF and
+UHF (S9 = -93 dBm, 6 dB per unit). It is an estimate:
+
+- it assumes an ordinary receiver (noise figure 5 dB, 15 kHz filter), with
+  the squelch open and without noise reduction: give or take one or two units.
+  Interference makes it lower than the real strength;
+- it goes from "S3 or less" (only noise) to "S8 or more" (the audio cannot get
+  any cleaner): an S9 cannot be told from an S8;
+- if you read the S-meter of your radio during the pass, report that instead.
 
 With `--cleanup` the report also gives the same numbers without cleanup, and
 each image gets a `_mask.png`:

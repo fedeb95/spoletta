@@ -46,6 +46,8 @@ def fingerprint(path, cleanup, muted=None):
     h = hashlib.sha256()
     h.update(f"spoletta {__version__} cache {FORMAT}\n".encode())
     h.update((",".join(sorted(cleanup)) + "\n").encode())
+    if cleanup:       # the noise before the cleanups is kept too
+        h.update(b"received noise\n")
     if muted is not None:
         h.update(f"muted lines {muted_mod.text_of(muted)}\n".encode())
     with open(path, "rb") as fh:

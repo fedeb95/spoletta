@@ -12,7 +12,7 @@ import numpy as np
 from matplotlib.colors import Normalize
 from matplotlib.ticker import FuncFormatter
 
-from . import __version__, core, orbit
+from . import __version__, core, orbit, smeter
 from .result import SPEC_MAX_HZ, line_snr
 
 NOISE_SCALE = (0, 300)   # sync-pulse noise (Hz) mapped onto the colour scale
@@ -29,6 +29,7 @@ def metrics_html(res):
            context_html(res),
            "<b>Images</b><table><tr><th>#</th><th>from</th>"
            "<th>position</th><th>lines</th><th>good</th><th>SNR dB (median line)</th>"
+           "<th>signal (estimated)</th>"
            + ("<th>reconstructed</th><th>replaced</th><th>smoothing</th>" if cl else "")
            + ("<th>satellite</th>" if geo else "") + "</tr>"]
     for i, (g, d) in enumerate(zip(res.groups, res.images)):
@@ -36,7 +37,8 @@ def metrics_html(res):
         src = ", ".join(sorted({f"tx{res.recs.index(s['rec']) + 1}" for s in g}))
         row = [i + 1, src, "from the header" if st["from_header"] else "estimated",
                f"{st['lines']}/240", st["good"],
-               f"{st['snr']:.1f}" if st.get("snr") is not None else ""]
+               f"{st['snr']:.1f}" if st.get("snr") is not None else "",
+               smeter.text(res.signal(i))]
         if cl:
             row += [f"{100 * st['reconstructed']:.1f}%", f"{100 * st['replaced']:.1f}%",
                     f"{100 * st['smoothing']:.0f}%"]
@@ -82,7 +84,11 @@ def metrics_html(res):
                "line is tolerated), i.e. how long the signal held. "
                "<b>SNR of a transmission</b> is measured on its good lines; "
                "<b>SNR of an image</b> is the median over all its lines, including the "
-               "lost ones, with each line's noise combined over its receptions.</p>")
+               "lost ones, with each line's noise combined over its receptions. "
+               "<b>Signal</b>: strength of the radio signal, S1 to S9 (S9 = "
+               "&minus;93 dBm, 6 dB per unit), as asked by the ARISS form. Estimated from "
+               "how quiet the FM audio is, for an ordinary receiver: give or take one or "
+               "two units; the radio's S-meter is better, if you read it.</p>")
     return "".join(out)
 
 
@@ -127,6 +133,7 @@ def image_metrics_html(res, gi):
             ("Good lines", f"{st['good']} ({100 * st['good'] / 240:.0f}%)"),
             ("SNR (median line)", f"{st['snr']:.1f} dB" if st.get("snr") is not None
              else "&ndash;"),
+            ("Signal (estimated)", smeter.text(res.signal(gi)).replace(" (", "<br>(")),
             ("Vertical position", "from the header" if st["from_header"]
              else "<b>estimated</b> (no header)"),
             ("Receptions combined", str(st["receptions"]))]
@@ -171,7 +178,11 @@ def image_metrics_html(res, gi):
     out.append("<p style='color:gray'>SNR: above about 30 dB the picture looks clean, "
                "20&ndash;30 dB grainy but readable, below 20 dB heavily noisy. "
                "All values are measured on the parts of each line whose value is known "
-               "in advance (sync pulse, porch). View &rarr; Overview has the full "
+               "in advance (sync pulse, porch). "
+               "<b>Signal</b>: strength of the radio signal, S1 to S9 (S9 = "
+               "&minus;93 dBm, 6 dB per unit), as asked by the ARISS form. Estimated from "
+               "how quiet the FM audio is, for an ordinary receiver: give or take one or "
+               "two units; the radio's S-meter is better, if you read it. View &rarr; Overview has the full "
                "table and the explanations.</p>")
     return "".join(out)
 

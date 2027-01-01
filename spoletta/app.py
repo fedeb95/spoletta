@@ -13,7 +13,7 @@ import matplotlib
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg, NavigationToolbar2QT
 from matplotlib.figure import Figure
 
-from . import __version__, cache, core, orbit
+from . import __version__, cache, core, orbit, smeter
 from . import muted as muted_mod
 from . import notes as notes_mod
 from .result import PassResult
@@ -122,7 +122,8 @@ class Worker(QtCore.QThread):
                 for line in res.report:
                     core.log(line)
                 for gi, d in enumerate(res.images):
-                    core.log(f"Image {gi + 1}: {d['stem']}: {core.stats_text(d['stats'])}")
+                    core.log(f"Image {gi + 1}: {d['stem']}: {core.stats_text(d['stats'])}; "
+                             f"signal {smeter.text(res.signal(gi))}")
                 core.log(f"Opened from the cache: decoded on {res.cached} "
                          "(Decode again to repeat it)")
             else:
@@ -535,7 +536,7 @@ class MainWindow(QtWidgets.QMainWindow):
             srcs = ", ".join(f"tx{k + 1}" for k in image_sources(res, gi))
             item = QtWidgets.QListWidgetItem(
                 QtGui.QIcon(QtGui.QPixmap.fromImage(to_qimage(d["im"]))),
-                f"Image {gi + 1} · {srcs}\n{st['good']}/240 good · {snr}")
+                f"Image {gi + 1} · {srcs}\n{st['good']}/240 good · {snr} · {smeter.short(res.signal(gi))}")
             item.setForeground(QtGui.QBrush(QtGui.QColor(image_colour(gi))))
             self.img_list.addItem(item)
         self.img_list.blockSignals(False)

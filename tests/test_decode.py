@@ -7,7 +7,7 @@ import pytest
 from PIL import Image
 from scipy.io import wavfile
 
-from spoletta import bench, cli, core
+from spoletta import bench, cli, core, smeter
 
 FS = 44100
 
@@ -257,3 +257,54 @@ def test_no_weak_header_in_noise_or_silence():
     c = np.array([core.tone_share(FS, xb, t, core.SYNC, 1200)
                   for t in range(0, n // 2 - FS, 1500)])
     assert np.mean(1 / core.noise_law(c, core.SYNC) > 20) < 0.02
+
+
+def test_signal_strength():
+    """S units: IARU steps, monotonic, honest at the ends, best reception."""
+    lv = smeter.level_dbm(np.array([500, 300, 100, 40, 20, 12, 7, 2]))
+    assert (np.diff(lv) >= 0).all() and lv[0] == smeter.NOISE_DBM
+    assert smeter.s_unit(-93) == 9 and smeter.s_unit(-99) == 8 and smeter.s_unit(-60) == 9
+
+    def seg(noise, rec=0, base=0, **kw):
+        n = np.full(core.H, float(noise))
+        return dict(t=np.arange(core.H), noise=n, base=base, rec=rec, **kw)
+    assert smeter.short(smeter.estimate([seg(400)])) == "S3 or less"
+    assert smeter.short(smeter.estimate([seg(4)])) == "S8 or more"
+    mid = smeter.estimate([seg(14)])
+    assert smeter.text(mid) == "S6 (about -112 dBm)"
+    assert smeter.estimate([seg(400, 0), seg(14, 1)]) == mid          # not the average
+    assert smeter.estimate([seg(4, noise_rx=np.full(core.H, 14.0))]) == mid   # cleanups
+    assert smeter.estimate([seg(14, base=None)]) is None
+    fading = seg(14)
+    fading["noise"][:60] = 400
+    assert "from S3 to S6" in smeter.text(smeter.estimate([fading]))
+
+
+def test_signal_strength_of_fm_reception(tmp_path):
+    """Through an FM link of known level, the estimate is within one S unit."""
+    from scipy.signal import butter, resample_poly, sosfiltfilt
+    fs, up = 48000, 2
+    x, _ = bench.encode(bench.test_pattern(), fs)
+    x = resample_poly(x[:20 * fs] / 0.5, up, 1)
+    rng, rf = np.random.default_rng(3), fs * up
+    for dbm in (-119, -113, -107):
+        cnr = dbm - smeter.NOISE_DBM
+        z = np.exp(2j * np.pi * 3000 * np.cumsum(x) / rf)
+        sd = np.sqrt(10 ** (-cnr / 10) / 15000 * rf / 2)
+        z = z + sd * (rng.normal(size=len(z)) + 1j * rng.normal(size=len(z)))
+        z = sosfiltfilt(butter(5, 7500, fs=rf, output="sos"), z)
+        y = np.diff(np.unwrap(np.angle(z)), append=0)
+        y[-1] = 0
+        # de-emphasis, then the audio output of a receiver
+        y = lfilter_deemphasis(y, rf)
+        y = sosfiltfilt(butter(3, (300, 3000), "band", fs=rf, output="sos"), y)
+        r = core.Recording("fm", fs, resample_poly(y, 1, up).astype(np.float32))
+        r.chain_unplaced()
+        e = smeter.estimate(r.segs)
+        assert abs(e["dbm"] - dbm) < 4 and abs(e["s"] - smeter.s_unit(dbm)) <= 1
+
+
+def lfilter_deemphasis(y, fs):
+    from scipy.signal import lfilter
+    b = np.exp(-2 * np.pi * 300 / fs)
+    return lfilter([1 - b], [1, -b], y)

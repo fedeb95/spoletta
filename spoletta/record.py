@@ -357,9 +357,11 @@ class SoundCard:
 
 
 class InputMonitor:
-    """Levels of the sound card inputs, before recording: so that the right
-    input, the volume and the gain can be checked. It only measures (nothing
-    is written) and must be closed before the recorder opens the card."""
+    """Levels and last seconds of audio of the sound card inputs, before
+    recording: so that the right input, the volume, the gain and the spectrum
+    can be checked. It only measures (nothing is written) and must be closed
+    before the recorder opens the card."""
+    KEEP_SECONDS = 5        # audio kept for the preview, if the window is slow
 
     def __init__(self, device, fs, channels):
         self.device, self.fs, self.channels = device, fs, channels
@@ -367,12 +369,22 @@ class InputMonitor:
         self.peak = np.zeros(channels, np.int32)
         self.sq = np.zeros(channels, np.float64)
         self.n = 0
+        self.ring = np.zeros((int(self.KEEP_SECONDS * fs), channels), np.int16)
+        self.written = 0        # frames since the start; only _cb changes it
+        self.read = 0
 
     def _cb(self, indata, frames, t, status):
         a = np.abs(indata.astype(np.int32))
         np.maximum(self.peak, a.max(axis=0), out=self.peak)
         self.sq += np.square(indata, dtype=np.float64).sum(axis=0)
         self.n += frames
+        size = len(self.ring)
+        x = indata[-size:]
+        at = (self.written + frames - len(x)) % size
+        k = min(len(x), size - at)
+        self.ring[at:at + k] = x[:k]
+        self.ring[:len(x) - k] = x[k:]
+        self.written += frames
 
     def open(self):
         import sounddevice as sd
@@ -391,6 +403,14 @@ class InputMonitor:
         self.sq[:] = 0
         self.n = 0
         return (to_dbfs(peak), to_dbfs(np.sqrt(sq / n)))
+
+    def take_audio(self):
+        """Samples (frames, inputs) since the last call, at most the last
+        KEEP_SECONDS: enough for a preview, never used for a recording."""
+        end = self.written
+        start = max(self.read, end - len(self.ring))
+        self.read = end
+        return self.ring[np.arange(start, end) % len(self.ring)]
 
     def close(self):
         s, self.stream = self.stream, None

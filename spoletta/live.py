@@ -4,7 +4,8 @@ The window only starts and watches the recorder, which is a process of its
 own (record.py): closing or crashing this window does not stop the
 recording, and opening it again shows the recording going on. The scrolling
 spectrogram reads the file being written, a bounded slice at a time, so it
-takes the same memory after ten minutes or ten hours.
+takes the same memory after ten minutes or ten hours. Before recording it
+shows the input that would be recorded, from the level monitor.
 """
 
 import os
@@ -21,14 +22,14 @@ from . import record
 SPEC_SECONDS = 60        # shown on the scrolling spectrogram
 SPEC_HOP = 0.05          # s per column
 SPEC_TOP = 3000          # Hz shown (Robot36: 1100-2300 Hz)
+SPEC_MIN_TOP_DB = -50    # the brightest colour is never below this
 
 
-class TailSpectrogram:
-    """Spectrogram columns of a growing WAV file, kept in a fixed array."""
+class ScrollingSpectrogram:
+    """Spectrogram columns of the last minute of audio, in a fixed array."""
 
-    def __init__(self, path, data_start, fs, channels):
-        self.path, self.fs, self.channels = path, fs, channels
-        self.pos = data_start
+    def __init__(self, fs):
+        self.fs = fs
         self.nfft = 1 << int(np.ceil(np.log2(fs * 0.04)))
         self.hop = int(fs * SPEC_HOP)
         self.win = np.hanning(self.nfft).astype(np.float32)
@@ -36,6 +37,32 @@ class TailSpectrogram:
         self.cols = int(SPEC_SECONDS / SPEC_HOP)
         self.img = np.full((self.bins, self.cols), -100.0, np.float32)
         self.rest = np.zeros(0, np.float32)
+
+    def add(self, x):
+        """Add int16 samples (frames, channels); True if there are new columns."""
+        x = x.mean(axis=1, dtype=np.float32) / 32768     # as the decoder reads it
+        x = np.concatenate([self.rest, x])
+        k = max(0, (len(x) - self.nfft) // self.hop + 1)
+        if k == 0:
+            self.rest = x
+            return False
+        idx = np.arange(self.nfft)[None, :] + self.hop * np.arange(k)[:, None]
+        spec = np.abs(np.fft.rfft(x[idx] * self.win, axis=1))[:, :self.bins]
+        db = 20 * np.log10(spec.T + 1e-9).astype(np.float32)
+        self.rest = x[k * self.hop:]          # shorter than one window
+        k = min(k, self.cols)
+        self.img = np.roll(self.img, -k, axis=1)
+        self.img[:, -k:] = db[:, -k:]
+        return True
+
+
+class TailSpectrogram(ScrollingSpectrogram):
+    """The scrolling spectrogram of a growing WAV file."""
+
+    def __init__(self, path, data_start, fs, channels):
+        super().__init__(fs)
+        self.path, self.channels = path, channels
+        self.pos = data_start
 
     def update(self):
         """Read what was added to the file (at most the last screen's worth)."""
@@ -57,21 +84,7 @@ class TailSpectrogram:
             raw = fh.read(new * frame)
         n = len(raw) // frame
         self.pos += n * frame
-        x = np.frombuffer(raw[:n * frame], np.int16).reshape(-1, self.channels)
-        x = x.mean(axis=1, dtype=np.float32) / 32768     # as the decoder reads it
-        x = np.concatenate([self.rest, x])
-        k = max(0, (len(x) - self.nfft) // self.hop + 1)
-        if k == 0:
-            self.rest = x
-            return False
-        idx = np.arange(self.nfft)[None, :] + self.hop * np.arange(k)[:, None]
-        spec = np.abs(np.fft.rfft(x[idx] * self.win, axis=1))[:, :self.bins]
-        db = 20 * np.log10(spec.T + 1e-9).astype(np.float32)
-        k = min(k, self.cols)
-        self.img = np.roll(self.img, -k, axis=1)
-        self.img[:, -k:] = db[:, -k:]
-        self.rest = x[k * self.hop:]          # shorter than one window
-        return True
+        return self.add(np.frombuffer(raw[:n * frame], np.int16).reshape(-1, self.channels))
 
 
 def hms(s):
@@ -85,7 +98,8 @@ class RecorderWindow(QtWidgets.QWidget):
         self.main = main
         self.setWindowTitle("Spoletta: record from the sound card")
         self.settings = QtCore.QSettings("Spoletta", "Spoletta")
-        self.tail = None
+        self.tail = None             # spectrogram of the recording
+        self.preview = None          # spectrogram of the input, before recording
         self.proc = None
         self.last_file = None
         self.monitor = None          # input levels before recording
@@ -192,7 +206,7 @@ class RecorderWindow(QtWidgets.QWidget):
         self.resize(760, 640)
 
         self.fill_devices()
-        self.input.currentIndexChanged.connect(self.mark_selected_input)
+        self.input.currentIndexChanged.connect(self.input_changed)
         self.rate.currentTextChanged.connect(lambda _: self.restart_monitor())
         self.meter_timer = QtCore.QTimer(self, interval=100, timeout=self.meter_tick)
         self.meter_timer.start()
@@ -293,6 +307,21 @@ class RecorderWindow(QtWidgets.QWidget):
             label.setStyleSheet("font-weight: bold" if sel else "color: gray")
             label.setToolTip("this input will be recorded" if sel else "")
 
+    def input_changed(self):
+        self.mark_selected_input()
+        self.reset_preview()                # another input: not the same picture
+
+    def reset_preview(self):
+        self.preview = ScrollingSpectrogram(self.monitor_key[1]) if self.monitor else None
+
+    def update_preview(self):
+        if self.monitor is None or self.preview is None:
+            return
+        x = self.monitor.take_audio()
+        first, nch = self.input.currentData() or (0, 1)
+        if len(x) and self.preview.add(x[:, first:first + nch]):
+            self.draw(self.preview, "Preview of the selected input: not recording")
+
     def monitor_wanted(self):
         return self.isVisible() and self.proc is None and not record.is_running() \
             and self.device.currentData() is not None
@@ -321,10 +350,12 @@ class RecorderWindow(QtWidgets.QWidget):
             self.monitor_failed = time.time()
             return
         self.monitor, self.monitor_key = m, key
+        self.reset_preview()
         self.meter_info.setText("Only measuring: nothing is recorded until Start.")
 
     def stop_monitor(self):
         m, self.monitor, self.monitor_key = self.monitor, None, None
+        self.preview = None
         if m is not None:
             m.close()
 
@@ -454,6 +485,7 @@ class RecorderWindow(QtWidgets.QWidget):
                                        or time.time() - self.monitor_failed > 3):
             self.monitor_key = None
             self.restart_monitor()
+        self.update_preview()
         self.start_btn.setEnabled(not running and not starting and
                                   self.device.currentData() is not None)
         self.stop_btn.setEnabled(running and not os.path.exists(record.stop_path()))
@@ -472,7 +504,7 @@ class RecorderWindow(QtWidgets.QWidget):
                 self.tail = TailSpectrogram(st["file"], st["data_start"], st["fs"],
                                             st["channels"])
             if self.tail.update():
-                self.draw()
+                self.draw(self.tail, "Recording")
 
     def show_status(self, st, running):
         files = st.get("files") or []
@@ -519,8 +551,7 @@ class RecorderWindow(QtWidgets.QWidget):
                        "unknown length</span>")
         self.losses.setText(" · ".join(txt))
 
-    def draw(self):
-        t = self.tail
+    def draw(self, t, title):
         if self.im is None or self.im.get_array().shape != t.img.shape:
             self.ax.clear()
             self.im = self.ax.imshow(t.img, origin="lower", aspect="auto", cmap="magma",
@@ -532,7 +563,9 @@ class RecorderWindow(QtWidgets.QWidget):
                 self.ax.axhline(f, color="w", lw=0.4, alpha=0.4)
         else:
             self.im.set_data(t.img)
-        hi = float(np.percentile(t.img[:, -200:], 99.5))
+        self.ax.set_title(title, fontsize="medium")
+        # the floor keeps an input with nothing plugged in dark
+        hi = max(float(np.percentile(t.img[:, -200:], 99.5)), SPEC_MIN_TOP_DB)
         self.im.set_clim(hi - 50, hi)
         self.canvas.draw_idle()
 

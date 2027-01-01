@@ -247,3 +247,19 @@ def test_input_choice_and_silent_input(tmp_path):
     assert x.ndim == 1 and np.abs(x).max() > 7000
     assert "from fake sound card (tests), input 2," in notes.load_notes(
         rec.files[0]["path"])["recording"]
+
+
+def test_monitor_keeps_the_last_audio():
+    """The preview gets every sample once, or the last seconds if it is late."""
+    m = record.InputMonitor("card", 100, 2)
+    size = len(m.ring)
+    x = np.arange(3 * size, dtype=np.int16)[:, None].repeat(2, 1)
+    for i in range(0, 350, 70):
+        m._cb(x[i:i + 70], 70, None, None)
+    assert np.array_equal(m.take_audio(), x[:350])
+    assert len(m.take_audio()) == 0
+    for i in range(350, 1400, 70):                      # late: wraps around
+        m._cb(x[i:i + 70], 70, None, None)
+    assert np.array_equal(m.take_audio(), x[1400 - size:1400])
+    m._cb(x, len(x), None, None)                        # a block longer than the ring
+    assert np.array_equal(m.take_audio(), x[-size:])

@@ -321,6 +321,11 @@ def test_input_levels_before_recording(monkeypatch):
         def take(self):            # the radio on input 2 (right), input 1 empty
             return [-90.0, -0.1], [-90.0, -20.0]
 
+        def take_audio(self):      # 1500 Hz on input 2, nothing on input 1
+            x = np.zeros((48000, 2), np.int16)
+            x[:, 1] = 8000 * np.sin(2 * np.pi * 1500 * np.arange(48000) / 48000)
+            return x
+
         def close(self):
             self.closed = True
     qapp = app.QtWidgets.QApplication.instance() or app.QtWidgets.QApplication([])
@@ -339,12 +344,20 @@ def test_input_levels_before_recording(monkeypatch):
         assert b2.value() == 0 and b1.value() == -60
         w.input.setCurrentIndex(1)                      # "2 (right)"
         assert "bold" in l2.styleSheet() and "gray" in l1.styleSheet()
+        # the spectrum of the selected input is shown before recording
+        assert w.preview.img.max() == -100              # input 1 is not left in it
+        w.poll()
+        hz = w.preview.img[:, -1].argmax() * w.preview.fs / w.preview.nfft
+        assert abs(hz - 1500) < 30
+        assert w.im.get_array()[:, -1].argmax() == w.preview.img[:, -1].argmax()
+        assert "not recording" in w.ax.get_title()
         w.rate.setCurrentIndex(1)                       # another rate: reopened
         assert opened[-2].closed and opened[-1].args[1] != 48000
         monkeypatch.setattr(record, "spawn", lambda args: None)
         w.folder.setText(app.QtCore.QDir.tempPath())
         w.start()
         assert w.monitor is None and opened[-1].closed  # the card is free for the recorder
+        assert w.preview is None
         w.close()
     finally:                    # start() kept its choices: put the user's back
         for k in list(settings.allKeys()):
